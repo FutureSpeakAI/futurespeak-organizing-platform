@@ -1,0 +1,76 @@
+name: container deployment
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  compose-startup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Isolated configuration without optional provider credentials
+        shell: bash
+        run: |
+          cp .env.example .env
+          node --input-type=module <<'NODE'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          import {randomBytes} from 'node:crypto';
+          const password=randomBytes(24).toString('hex');
+          const values={
+            APP_URL:'http://localhost:3000',
+            DATABASE_URL:`postgresql://futurespeak:${password}@db:5432/futurespeak`,
+            POSTGRES_PASSWORD:password,
+            SESSION_SECRET:randomBytes(32).toString('hex'),
+            OWNER_SETUP_SECRET:'',
+            ALLOW_EXTERNAL_DELIVERY:'false'
+          };
+          let text=readFileSync('.env','utf8');
+          for(const [key,value] of Object.entries(values)){
+            const pattern=new RegExp('^'+key+'=.*$','m');
+            text=pattern.test(text)?text.replace(pattern,key+'='+value):text+'\n'+key+'='+value;
+          }
+          writeFileSync('.env',text);
+          NODE
+      - name: Build and start the documented Compose services
+        run: docker compose up --build -d web worker
+      - name: Verify generic startup and corresponding source
+        shell: bash
+        run: |
+          for i in $(seq 1 90); do
+            curl --fail --silent http://localhost:3000/api/healthz >/dev/null && break || sleep 2
+          done
+          curl --fail --silent http://localhost:3000/api/healthz >/dev/null
+          curl --fail --silent http://localhost:3000/api/site | node -e '
+            let text="";process.stdin.on("data",d=>text+=d);process.stdin.on("end",()=>{
+              const site=JSON.parse(text);
+              if(site.name!=="FutureSpeak.AI"||!site.setupRequired||site.setupEnabled)process.exit(1);
+            });'
+          curl --fail --silent http://localhost:3000/ > /tmp/home.html
+          grep -q 'FutureSpeak.AI' /tmp/home.html
+          curl --fail --silent http://localhost:3000/api/source/license > /tmp/license.txt
+          grep -q 'GNU AFFERO GENERAL PUBLIC LICENSE' /tmp/license.txt
+          curl --fail --silent http://localhost:3000/api/source/download > /tmp/source.tar.gz
+          tar -tzf /tmp/source.tar.gz > /tmp/source-files.txt
+          grep -q 'artifacts/api-server/src/' /tmp/source-files.txt
+          grep -q 'artifacts/futurespeak/src/' /tmp/source-files.txt
+      - name: Verify non-root media-volume writes and restart persistence
+        shell: bash
+        run: |
+          docker compose exec -T web node -e '
+            const fs=require("node:fs");
+            if(process.getuid()===0)process.exit(1);
+            fs.writeFileSync("/media/container-verification.txt","persistent isolated test data");'
+          docker compose restart web worker
+          for i in $(seq 1 60); do
+            curl --fail --silent http://localhost:3000/api/healthz >/dev/null && break || sleep 2
+          done
+          curl --fail --silent http://localhost:3000/api/healthz >/dev/null
+          docker compose exec -T web node -e '
+            if(require("node:fs").readFileSync("/media/container-verification.txt","utf8")!=="persistent isolated test data")process.exit(1);'
+          test -n "$(docker compose ps --status running --quiet worker)"
+      - name: Diagnostic logs
+        if: failure()
+        run: docker compose logs --no-color --tail 120 web worker migrate
+      - name: Remove isolated containers and volumes
+        if: always()
+        run: docker compose down --volumes --remove-orphans
