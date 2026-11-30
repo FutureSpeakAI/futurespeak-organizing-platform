@@ -34,7 +34,7 @@ Numbers below are reviewer judgments, not computed test totals. The independent 
 | Mobile / tablet responsiveness | 8.6/10, independent bounded design judgment | Five widths, long content, wrap/local scrolling, long-name regression; not every device |
 | Accessibility | Unverified conformance; independent confidence judgment 7.6/10 | Sampled axe/contrast/semantics/keyboard/reduced motion passed; actual zoom/text enlargement, manual assistive technology and all dialog focus tasks remain unverified |
 | Recovery / reliability | 9/10 for representative tested journeys | Expired-session draft return, server retry, save validation/conflict, typed destructive failure, honest provider uncertainty and persistence |
-| Installation / operations / public source | Container execution remains unverified | Generic frozen install/build, separate worker, restart/media and independent backup restoration verified; no container engine available. Source publication requires separate verification of the actual public remote and commit, not merely a local archive. |
+| Installation / operations / public source | Node installation verified; consult per-commit container CI | Generic frozen install/build, separate worker, restart/media and independent backup restoration verified. The separate container workflow checks the documented Compose startup, source offer, non-root writes and media restart persistence on a container-capable runner. Its current outcome is the actual Actions result, not an assumption based on these files. |
 
 This does **not** meet a claim of universal 9/10, exhaustive WCAG conformance, live integration success, or production readiness.
 
@@ -49,6 +49,8 @@ This does **not** meet a claim of universal 9/10, exhaustive WCAG conformance, l
 - Public recognition preselected despite opt-in copy; legacy unsafe true values now require recorded renewed consent.
 - Narrow finance overflow, small-brand/long-name layout issues and hidden staff navigation destinations.
 - A moderate build-only selector-parser dependency advisory; latest parent remained pinned, so a compatible patched child override was applied.
+- Container review found runtime pnpm store revalidation under a different non-root user; Compose migration/worker commands now use installed Node/tsx directly. The first check's invalid-primary-secret failure was a test-fixture error, corrected separately rather than weakening authentication.
+- Container startup then passed but its source offer returned 503: the example's empty source-archive setting shadowed the image default. Compose now applies an explicit empty-value fallback. The same unchanged source-download check must pass; the final CI result records the retest.
 
 ## Genuine external and unverified gates
 

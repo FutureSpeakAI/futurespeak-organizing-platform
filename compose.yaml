@@ -26,6 +26,7 @@ services:
     environment:
       MEDIA_DIR: /media
       WORKER_IN_WEB: "false"
+      SOURCE_ARCHIVE: ${SOURCE_ARCHIVE:-/app/corresponding-source.tar.gz}
     ports:
       - "127.0.0.1:3000:3000"
     volumes:

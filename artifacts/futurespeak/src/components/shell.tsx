@@ -142,7 +142,7 @@ function Footer() {
         <div className="flex flex-col gap-2 text-sm">
           <p className="kicker mb-1">Open source</p>
           <a href="/api/source/license" data-testid="link-license">Software license</a>
-          {site?.sourceUrl ? <a href={site.sourceUrl} rel="noopener noreferrer" target="_blank" data-testid="link-source">Source code</a> : <><a href="/api/source/download" data-testid="link-source-download">Download corresponding source</a><span className="hint">No public repository has been published.</span></>}
+          {site?.sourceUrl ? <a href={site.sourceUrl} rel="noopener noreferrer" target="_blank" data-testid="link-source">Source code</a> : <><a href="/api/source/download" data-testid="link-source-download">Download corresponding source</a><span className="hint">No repository URL is configured for this installation.</span></>}
           {(site as { contactEmail?: string | null } | undefined)?.contactEmail && <a href={`mailto:${(site as { contactEmail?: string }).contactEmail}`} data-testid="link-contact">Contact: {(site as { contactEmail?: string }).contactEmail}</a>}
           <p className="hint mt-2">Self-hosted community software.</p>
         </div>
