@@ -15,7 +15,8 @@ services:
   migrate:
     build: .
     env_file: .env
-    command: ["pnpm","--filter","@workspace/api-server","migrate"]
+    working_dir: /app/artifacts/api-server
+    command: ["node","--import","tsx","src/platform/migrate.ts"]
     depends_on:
       db:
         condition: service_healthy
@@ -42,7 +43,8 @@ services:
     env_file: .env
     environment:
       MEDIA_DIR: /media
-    command: ["pnpm","--filter","@workspace/api-server","worker"]
+    working_dir: /app/artifacts/api-server
+    command: ["node","--import","tsx","src/platform/worker.ts"]
     volumes:
       - media:/media
     depends_on:
