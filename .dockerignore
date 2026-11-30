@@ -1,0 +1,14 @@
+.git
+.local
+.agents
+private-installation
+generated-artifacts
+node_modules
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+.env
+.env.*
+!.env.example
+artifacts/mockup-sandbox
+**/.replit-artifact

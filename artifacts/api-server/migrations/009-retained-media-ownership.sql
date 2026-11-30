@@ -1,0 +1,3 @@
+ALTER TABLE media DROP CONSTRAINT IF EXISTS media_owner_id_fkey;
+ALTER TABLE media ALTER COLUMN owner_id DROP NOT NULL;
+ALTER TABLE media ADD CONSTRAINT media_owner_id_fkey FOREIGN KEY(owner_id) REFERENCES "user"(id) ON DELETE SET NULL;

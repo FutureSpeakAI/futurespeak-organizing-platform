@@ -1,0 +1,53 @@
+name: application
+on: [push, pull_request]
+jobs:
+  typecheck-and-build:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_USER: futurespeak
+          POSTGRES_PASSWORD: isolated-ci-only
+          POSTGRES_DB: futurespeak
+        ports: ["5432:5432"]
+        options: --health-cmd="pg_isready -U futurespeak" --health-interval=5s --health-retries=20
+    env:
+      DATABASE_URL: postgresql://futurespeak:isolated-ci-only@localhost:5432/futurespeak
+      APP_URL: http://localhost:3000
+      TEST_BASE_URL: http://localhost:3000
+      BROWSER_BASE_URL: http://localhost:3000
+      PORT: 3000
+      BASE_PATH: /
+      ALLOW_EXTERNAL_DELIVERY: "false"
+      MEDIA_DIR: /tmp/futurespeak-ci-media
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.26.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Isolated session signing key
+        run: echo "SESSION_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - run: pnpm run typecheck
+      - run: pnpm --filter @workspace/futurespeak run test:timezone
+      - run: PORT=3000 BASE_PATH=/ pnpm --filter @workspace/futurespeak build
+      - run: pnpm --filter @workspace/api-server build
+      - run: pnpm --filter @workspace/api-server migrate && pnpm --filter @workspace/api-server seed
+      - name: Start production build
+        run: |
+          NODE_ENV=production pnpm --filter @workspace/api-server start > /tmp/futurespeak-ci.log 2>&1 &
+          NODE_ENV=production pnpm --filter @workspace/api-server worker > /tmp/futurespeak-worker-ci.log 2>&1 &
+          for i in $(seq 1 40); do curl --fail http://localhost:3000/api/healthz && break || sleep 1; done
+      - run: pnpm --filter @workspace/api-server test
+      - run: pnpm --filter @workspace/api-server exec playwright install --with-deps chromium
+      - run: pnpm --filter @workspace/api-server exec tsx tests/browser-gauntlet.mts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gauntlet-evidence
+          path: generated-artifacts/gauntlet

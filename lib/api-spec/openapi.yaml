@@ -1,0 +1,239 @@
+openapi: 3.1.0
+info:
+  title: Api
+  version: 1.0.0
+  description: FutureSpeak.AI community API. Authentication endpoints are supplied by Better Auth.
+servers:
+  - url: /api
+paths:
+  /healthz:
+    get:
+      operationId: healthCheck
+      responses:
+        "200":
+          description: Health
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HealthStatus" }
+  /site:
+    get:
+      operationId: getSite
+      responses:
+        "200":
+          description: Public installation configuration and available integrations
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Site" }
+  /session:
+    get:
+      operationId: getSession
+      responses:
+        "200":
+          description: Current private member context
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemberContext" }
+  /records:
+    get:
+      operationId: listRecords
+      parameters:
+        - { name: kind, in: query, required: true, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: view, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: parent, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: category, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Authorized paginated records
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecordPage" }
+  /records/{kind}:
+    parameters:
+      - { name: kind, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: createRecord
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecordInput" }
+      responses:
+        "201":
+          description: Persisted record
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContentRecord" }
+  /records/{kind}/{id}:
+    parameters:
+      - { name: kind, in: path, required: true, schema: { type: string } }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getRecord
+      responses:
+        "200":
+          description: Authorized detail
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContentRecord" }
+    patch:
+      operationId: updateRecord
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecordInput" }
+      responses:
+        "200":
+          description: Updated with optimistic concurrency
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContentRecord" }
+  /action:
+    post:
+      operationId: performAction
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ActionInput" }
+      responses:
+        "200":
+          description: Completed action or explicit setup requirement
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActionResult" }
+  /workspace:
+    get:
+      operationId: getWorkspace
+      responses:
+        "200":
+          description: Private authorized commitments, preferences, queues, and integration status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Workspace" }
+components:
+  schemas:
+    HealthStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string }
+    Site:
+      type: object
+      required: [name, tagline, timezone, categories, providers, setupRequired, integrations]
+      properties:
+        name: { type: string }
+        tagline: { type: string }
+        logo: { type: string }
+        primary: { type: string }
+        accent: { type: string }
+        canonicalUrl: { type: string }
+        sourceUrl: { type: string }
+        supportPayee: { type: string }
+        supportWording: { type: string }
+        contactEmail: { type: string }
+        policyText: { type: string }
+        timezone: { type: string }
+        categories: { type: array, items: { type: string } }
+        providers: { type: array, items: { type: string } }
+        setupRequired: { type: boolean }
+        setupEnabled: { type: boolean }
+        integrations: { type: array, items: { $ref: "#/components/schemas/IntegrationStatus" } }
+    IntegrationStatus:
+      type: object
+      required: [name, status, detail]
+      properties:
+        name: { type: string }
+        status: { type: string }
+        detail: { type: string }
+    MemberContext:
+      type: object
+      required: [authenticated, roles]
+      properties:
+        authenticated: { type: boolean }
+        id: { type: string }
+        name: { type: string }
+        email: { type: string }
+        emailVerified: { type: boolean }
+        twoFactorEnabled: { type: boolean }
+        mfaVerified: { type: boolean }
+        status: { type: string }
+        roles: { type: array, items: { type: string } }
+        profile: { $ref: "#/components/schemas/FlexibleData" }
+    FlexibleData:
+      type: object
+      additionalProperties: {}
+    ContentRecord:
+      type: object
+      required: [id, kind, title, body, status, data, version, createdAt, updatedAt, authorName, demonstration]
+      properties:
+        id: { type: string }
+        kind: { type: string }
+        title: { type: string }
+        body: { type: string }
+        status: { type: string }
+        category: { type: string }
+        parent: { type: string }
+        authorId: { type: string }
+        authorName: { type: string }
+        version: { type: integer }
+        data: { $ref: "#/components/schemas/FlexibleData" }
+        createdAt: { type: string }
+        updatedAt: { type: string }
+        demonstration: { type: boolean }
+        replyCount: { type: integer }
+        reactions: { type: integer }
+    RecordInput:
+      type: object
+      required: [title, body, status, data]
+      properties:
+        title: { type: string, maxLength: 240 }
+        body: { type: string, maxLength: 100000 }
+        status: { type: string }
+        category: { type: string }
+        parent: { type: string }
+        version: { type: integer }
+        data: { $ref: "#/components/schemas/FlexibleData" }
+        website: { type: string, description: Honeypot. Leave empty. }
+    RecordPage:
+      type: object
+      required: [items, total, page, pages]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/ContentRecord" } }
+        total: { type: integer }
+        page: { type: integer }
+        pages: { type: integer }
+    ActionInput:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string }
+        id: { type: string }
+        kind: { type: string }
+        value: { $ref: "#/components/schemas/FlexibleData" }
+    ActionResult:
+      type: object
+      required: [ok, message]
+      properties:
+        ok: { type: boolean }
+        message: { type: string }
+        url: { type: string }
+        data: { $ref: "#/components/schemas/FlexibleData" }
+    Workspace:
+      type: object
+      required: [saved, commitments, achievements, preferences, interactions, counts, integrations]
+      properties:
+        saved: { type: array, items: { $ref: "#/components/schemas/ContentRecord" } }
+        commitments: { type: array, items: { $ref: "#/components/schemas/FlexibleData" } }
+        achievements: { type: array, items: { $ref: "#/components/schemas/FlexibleData" } }
+        preferences: { $ref: "#/components/schemas/FlexibleData" }
+        supportPayments: { type: array, items: { $ref: "#/components/schemas/FlexibleData" } }
+        supportTransactions: { type: array, items: { $ref: "#/components/schemas/FlexibleData" } }
+        notifications: { type: array, items: { $ref: "#/components/schemas/FlexibleData" } }
+        ownershipOffers: { type: array, items: { $ref: "#/components/schemas/FlexibleData" } }
+        interactions: { type: array, items: { $ref: "#/components/schemas/FlexibleData" } }
+        counts: { $ref: "#/components/schemas/FlexibleData" }
+        integrations: { type: array, items: { $ref: "#/components/schemas/IntegrationStatus" } }
