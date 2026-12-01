@@ -84,6 +84,9 @@ jobs:
           bundle="$(docker compose exec -T web node -e 'const fs=require("node:fs");const a=fs.readdirSync("/backups").filter(n=>fs.existsSync("/backups/"+n+"/manifest.json"));if(a.length!==1)process.exit(1);console.log(a[0]);')"
           mkdir -p generated-artifacts/container-private-bundle
           docker compose cp -a "web:/backups/$bundle/." generated-artifacts/container-private-bundle/
+          uid="$(docker compose exec -T web node -e 'console.log(process.getuid())')"
+          sudo chown -R "$uid:$uid" generated-artifacts/container-private-bundle
+          sudo chmod -R u+rwX,go-rwx generated-artifacts/container-private-bundle
           docker compose stop web worker
           docker compose -p restorecheck build web migrate
           docker compose -p restorecheck up -d db

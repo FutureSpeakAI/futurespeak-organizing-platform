@@ -32,7 +32,14 @@ try{
     await expect(page).toHaveURL(/news\/demo-community-decisions/);
     const me=await (await context.request.get(base+"/api/session")).json();userId=me.id;expect(me.roles).toEqual(["member"]);
     const textarea=page.locator("#discussion textarea").first();await expect(textarea).toHaveValue(`Browser persistence evidence ${run}`);
-    await page.getByTestId("button-post-comment").click();
+    let posted:any;
+    for(let attempt=0;attempt<3;attempt++){
+      const pending=page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname==="/api/records/comment");
+      await page.getByTestId("button-post-comment").click();posted=await pending;
+      if(posted.status()!==429)break;
+      if(attempt<2)await page.waitForTimeout(Math.min(65,Math.max(1,Number(posted.headers()["retry-after"])||61))*1000);
+    }
+    expect(posted.status(),"A displayed retained draft is not proof of posting; the server must accept the real comment.").toBe(201);
     await expect(page.getByText(`Browser persistence evidence ${run}`,{exact:true})).toBeVisible();
     await page.reload();await expect(page.getByText(`Browser persistence evidence ${run}`,{exact:true})).toBeVisible();await shot("article-persistent-comment-phone");
     await page.setViewportSize({width:1440,height:1000});await shot("article-persistent-comment-desktop");

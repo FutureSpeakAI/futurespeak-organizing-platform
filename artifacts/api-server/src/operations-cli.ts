@@ -13,6 +13,7 @@ import {symmetricEncrypt} from "better-auth/crypto";
 const exec=promisify(execute);
 const digest=(b:Buffer)=>createHash("sha256").update(b).digest("hex");
 const [command,input]=process.argv.slice(2);
+let phase="preflight";
 process.umask(0o077);
 let connection:URL;try{connection=new URL(process.env.DATABASE_URL!);}catch{throw Error("Set a valid PostgreSQL DATABASE_URL before running the operator command. No connection details were printed.");}
 const toolEnv={...process.env,PGHOST:connection.searchParams.get("host")||connection.hostname,PGPORT:connection.port||"5432",PGUSER:decodeURIComponent(connection.username),PGPASSWORD:decodeURIComponent(connection.password),PGDATABASE:decodeURIComponent(connection.pathname.slice(1)),...(connection.searchParams.get("sslmode")?{PGSSLMODE:connection.searchParams.get("sslmode")!}:{})};
@@ -53,6 +54,7 @@ async function backup(){
 async function restore(){
   assert(input&&process.env.RESTORE_CONFIRMATION==="RESTORE INTO EMPTY DATABASE",400,"Supply a trusted backup directory and explicit RESTORE_CONFIRMATION=RESTORE INTO EMPTY DATABASE.");
   assert(process.env.APP_URL,400,"Set the restored installation's explicit APP_URL before restoring.");
+  phase="read-backup-manifest";
   const directory=resolve(input!),manifest=JSON.parse(await readFile(join(directory,"manifest.json"),"utf8"));
   assert(manifest.format==="futurespeak-private-backup-1",400,"Unsupported backup format.");
   const tables=await query("SELECT tablename FROM pg_tables WHERE schemaname='public'");
@@ -61,6 +63,7 @@ async function restore(){
   for(const item of manifest.media){assert(/^[a-zA-Z0-9-]+\.bin$/.test(item.file),400,"Unsafe backup media name.");const b=await readFile(join(directory,"media",item.file));assert(digest(b)===item.sha256&&b.length===item.bytes,400,"Media checksum mismatch.");}
   for(const item of manifest.runtimeFiles){assert(["installation.json","brand.svg","brand.png","brand.webp","brand.jpg"].includes(item.file),400,"Unexpected runtime configuration file.");assert(digest(await readFile(join(directory,"runtime",item.file)))===item.sha256,400,"Runtime checksum mismatch.");}
   for(const item of manifest.runtimeFiles){let existing=false;try{await access(join(privateDirectory,item.file));existing=true;}catch{}assert(!existing,409,"Restore needs a separate empty private configuration directory.");}
+  phase="restore-postgresql";
   await run(process.env.PG_RESTORE_BIN||"pg_restore",["--no-owner","--no-privileges","--exit-on-error","--dbname",toolEnv.PGDATABASE,join(directory,"database.dump")]);
   // Remove reusable login/session proof, and quarantine pending deliveries before a worker starts.
   await query('DELETE FROM mfa_sessions');await query('DELETE FROM "session"');await query('DELETE FROM verification');
@@ -75,6 +78,7 @@ async function restore(){
   await query("UPDATE jobs SET status='needs_review',locked_at=NULL,last_error='Restored work is quarantined. Reconcile provider evidence before explicitly resuming.',updated_at=now() WHERE type IN('mail','social','newsletter-dispatch','notification-digest') AND status NOT IN('sent','published','completed','cancelled')");
   await query("UPDATE content SET status='needs_review',version=version+1 WHERE kind='social' AND status IN('queued','publishing')");
   await query("UPDATE installation SET data=jsonb_set(data,'{canonicalUrl}',to_jsonb($1::text)) WHERE id=1",[new URL(process.env.APP_URL!).origin]);
+  phase="restore-media-and-private-files";
   for(const item of manifest.media)await restoreMediaBytes(item,await readFile(join(directory,"media",item.file)));
   if(manifest.runtimeFiles.length){await mkdir(privateDirectory,{recursive:true,mode:0o700});for(const item of manifest.runtimeFiles)await cp(join(directory,"runtime",item.file),join(privateDirectory,item.file),{force:false,errorOnExist:true});}
   const mismatches:string[]=[];
@@ -88,5 +92,5 @@ try{
   if(command==="backup"||command==="export")await backup();
   else if(command==="restore")await restore();
   else throw Error("Use backup, export, or restore.");
-}catch(error:any){logger.error({errorName:error.name,status:error.status},"Operator action failed. No success was recorded. Check prerequisites, target isolation and the private bundle; credentials are never printed.");process.exitCode=1;}
+}catch(error:any){logger.error({phase,errorName:error.name,status:error.status,code:typeof error.code==="string"&&/^[A-Z0-9_]{2,32}$/.test(error.code)?error.code:undefined},"Operator action failed. No success was recorded. Check the named phase, prerequisites, target isolation and private bundle permissions; credentials are never printed.");process.exitCode=1;}
 finally{await pool.end();}
