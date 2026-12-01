@@ -38,6 +38,20 @@ async function bytes(row:any):Promise<Buffer>{
   }
   return readFile(resolve(mediaDir(),row.storage_key.startsWith("validated/")?row.storage_key.split("/")[1]:row.id));
 }
+/** Trusted operator backup only; never exposed as an HTTP read bypass. */
+export async function backupMediaBytes(row:any){return bytes(row);}
+/** Restore is restricted by the CLI to a blank database and trusted bundle. */
+export async function restoreMediaBytes(row:any,data:Buffer){
+  assert(/^[a-zA-Z0-9-]+$/.test(row.id),400,"Invalid restored media identifier.");
+  if(process.env.S3_BUCKET){
+    assert(/^validated\/[a-zA-Z0-9._-]+$/.test(row.storage_key),400,"Restore requires a validated immutable object key.");
+    await s3().send(new PutObjectCommand({Bucket:process.env.S3_BUCKET,Key:row.storage_key,Body:data,ContentType:row.content_type,IfNoneMatch:"*"}));
+  }else{
+    const filename=row.storage_key.startsWith("validated/")?row.storage_key.split("/")[1]:row.id;
+    assert(/^[a-zA-Z0-9._-]+$/.test(filename),400,"Invalid restored media key.");
+    await mkdir(mediaDir(),{recursive:true});await writeFile(resolve(mediaDir(),filename),data,{flag:"wx",mode:0o600});
+  }
+}
 export async function confirmUpload(who:Actor|null,value:any){
   requireActor(who);const [row]=await query("SELECT * FROM media WHERE id=$1 AND owner_id=$2",[value.objectPath,who.id]);assert(row,404,"Upload not found.");
   if(row.status==="ready")return {ok:true,message:"Image already validated.",url:`/api/media/${row.id}`,data:{objectPath:row.id}};

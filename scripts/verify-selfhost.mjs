@@ -4,11 +4,11 @@
  */
 import {spawn,execFile as execute} from "node:child_process";
 import {promisify} from "node:util";
-import {mkdir,writeFile,readFile,cp,chmod,rm} from "node:fs/promises";
+import {mkdir,writeFile,readFile,readdir,chmod,rm} from "node:fs/promises";
 import {openSync,closeSync} from "node:fs";
 import {resolve} from "node:path";
 import {userInfo} from "node:os";
-import {randomBytes,createHmac} from "node:crypto";
+import {randomBytes,createHmac,createHash,randomUUID} from "node:crypto";
 import {createRequire} from "node:module";
 import {createTestMailbox,messageLinks} from "./verification-smtp.mjs";
 const execFile=promisify(execute);
@@ -192,6 +192,7 @@ try{
   delete environment.SMTP_URL;delete environment.MAIL_FROM;environment.ALLOW_EXTERNAL_DELIVERY="false";await mailbox.close();mailbox=null;
   // Synthetic protocol test in this disposable database only. No processor
   // account, checkout, card, network request or genuine payment is involved.
+  const recoveryJob=randomUUID(),recoveryConfirmToken=randomBytes(32).toString("hex");
   const pg=new (createRequire(resolve(root,"artifacts/api-server/package.json"))("pg").Client)({connectionString:environment.DATABASE_URL});await pg.connect();
   try{
     const paymentId=`demonstration-payment-${suffix}`,checkoutId=`cs_test_isolated_${suffix}`;
@@ -208,20 +209,41 @@ try{
     require(Number((await pg.query("SELECT count(*) FROM payment_transactions WHERE payment_id=$1",[paymentId])).rows[0].count)===1,"Replayed payment notification duplicated credit.");
     require(Number((await pg.query("SELECT count(*) FROM payment_events WHERE id=$1",[`evt_isolated_${suffix}`])).rows[0].count)===1,"Replayed payment event was not idempotent.");
     passed("Real HTTP webhook pipeline rejected a forged signature and reconciled one synthetic signed event exactly once without contacting Stripe");
+    await pg.query("INSERT INTO jobs(id,type,record_id,payload,run_at) VALUES($1,'mail',$2,$3,now()+interval '10 days')",[recoveryJob,`recovery-fixture:${suffix}`,JSON.stringify({to:"never-deliver@example.invalid",subject:"Synthetic restore fixture",text:"Do not send"})]);
+    await pg.query("INSERT INTO newsletter(id,email,consent,confirmed,token_hash) VALUES($1,'synthetic-restore@example.invalid',true,true,$2)",[randomUUID(),createHash("sha256").update(recoveryConfirmToken).digest("hex")]);
+    await api("/action",{action:"newsletter-confirm",value:{token:recoveryConfirmToken}});
   }finally{await stop(web);delete environment.STRIPE_SECRET_KEY;delete environment.STRIPE_WEBHOOK_SECRET;await pg.end();}
-  const dump=resolve(dir,"isolated-backup.dump");
-  await run("pg_dump",["-h",socket,"-p",String(dbPort),"-U",username,"-Fc","-f",dump,"futurespeak_verify"]);
+  environment.BACKUP_DIR=resolve(dir,`private-bundles-${suffix}`);
+  environment.PRIVATE_CONFIG_DIR=resolve(dir,`source-private-${suffix}`);
+  const fixtureBrand='<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle cx="4" cy="4" r="3"/></svg>';
+  await mkdir(environment.PRIVATE_CONFIG_DIR,{recursive:true,mode:0o700});
+  await writeFile(resolve(environment.PRIVATE_CONFIG_DIR,"brand.svg"),fixtureBrand,{mode:0o600});
+  await run("node",["artifacts/api-server/dist/operations-cli.mjs","backup"]);
+  const bundles=await readdir(environment.BACKUP_DIR);require(bundles.length===1,"Expected exactly one private backup.");
+  const bundle=resolve(environment.BACKUP_DIR,bundles[0]);
   await run("createdb",["-h",socket,"-p",String(dbPort),"-U",username,"futurespeak_restored"]);
-  await run("pg_restore",["-h",socket,"-p",String(dbPort),"-U",username,"--no-owner","--exit-on-error","-d","futurespeak_restored",dump]);
-  const restored={...environment,DATABASE_URL:environment.DATABASE_URL.replace("/futurespeak_verify?","/futurespeak_restored?"),PORT:String(webPort+1),APP_URL:`http://127.0.0.1:${webPort+1}`,MEDIA_DIR:resolve(dir,`restored-media-${suffix}`)};
-  await cp(media,restored.MEDIA_DIR,{recursive:true});
+  const restored={...environment,DATABASE_URL:environment.DATABASE_URL.replace("/futurespeak_verify?","/futurespeak_restored?"),PORT:String(webPort+1),APP_URL:`http://127.0.0.1:${webPort+1}`,MEDIA_DIR:resolve(dir,`restored-media-${suffix}`),PRIVATE_CONFIG_DIR:resolve(dir,`restored-private-${suffix}`),RESTORE_CONFIRMATION:"RESTORE INTO EMPTY DATABASE"};
+  await run("node",["artifacts/api-server/dist/operations-cli.mjs","restore",bundle],restored);
   await run("pnpm",["--filter","@workspace/api-server","migrate"],restored);
   const restoredWeb=start("node",["artifacts/api-server/dist/index.mjs"],restored);
   await waitFor(async()=>{try{return(await fetch(restored.APP_URL+"/api/healthz")).ok;}catch{return false;}});
   const restoredComment=await api("/records/comment/"+comment.id,undefined,200,restored.APP_URL);require(restoredComment.body===comment.body,"Restored comment differs.");
   require((await api("/site",undefined,200,restored.APP_URL)).setupRequired===false,"Restored owner activation was lost.");
   require(Buffer.from(await(await fetch(restored.APP_URL+validated.url)).arrayBuffer()).equals(imageBeforeRestart),"Restored media differs.");
-  passed("Isolated backup restored into a different database, migrations reran safely, restored server served persisted data");
+  require((await api("/session",undefined,200,restored.APP_URL)).authenticated===false,"Restored old session remained authenticated.");
+  cookie="";const recoveryLogin=await api("/auth/sign-in/email",{email:"isolated-owner@example.invalid",password:resetPassword},200,restored.APP_URL);
+  require(recoveryLogin.twoFactorRedirect===true,"Restored owner login bypassed native MFA.");
+  await api("/auth/two-factor/verify-backup-code",{code:enroll.backupCodes[0]},401,restored.APP_URL);
+  await api("/auth/two-factor/verify-totp",{code:totp(secret)},200,restored.APP_URL);
+  require((await api("/session",undefined,200,restored.APP_URL)).mfaVerified===true,"Legitimate restored owner could not prove MFA.");
+  await api("/action",{action:"newsletter-confirm",value:{token:recoveryConfirmToken}},404,restored.APP_URL);
+  await api("/action",{action:"unsubscribe",value:{token:recoveryConfirmToken}},200,restored.APP_URL);
+  const held=await run("psql",["-h",socket,"-p",String(dbPort),"-d","futurespeak_restored","-Atqc",`SELECT status FROM jobs WHERE id='${recoveryJob}'`],restored);
+  require(held.trim()==="needs_review","Restored pending mail was not quarantined.");
+  require(await readFile(resolve(restored.PRIVATE_CONFIG_DIR,"brand.svg"),"utf8")===fixtureBrand,"Private runtime brand bytes were not restored.");
+  passed("Documented populated CLI backup restored database, media and private runtime files into an empty target; migrations reran safely");
+  passed("Restore revoked old sessions/backup codes, retained legitimate native owner MFA and quarantined pending delivery");
+  passed("Restore invalidated synthetic old newsletter confirmation while retaining its unsubscribe capability");
   result.status="passed";result.containerRuntime="not executed; standard Node/PostgreSQL process deployment verified";
 }catch(error){result.status="failed";result.failure=String(error.message);console.error("FAIL "+result.failure);process.exitCode=1;}
 finally{

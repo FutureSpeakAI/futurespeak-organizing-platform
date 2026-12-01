@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
 import { useQueryClient } from '@tanstack/react-query';
-import { ShieldCheck, KeyRound, Download, Trash2, Monitor, MailWarning } from 'lucide-react';
-import { useCreateRecord, useUpdateRecord, useListRecords, getListRecordsQueryKey, type ContentRecord } from '@workspace/api-client-react';
+import { ShieldCheck, KeyRound, Download, Trash2, Monitor, MailWarning, Bookmark, Bell } from 'lucide-react';
+import { useCreateRecord, useUpdateRecord, useListRecords, getListRecordsQueryKey, getGetWorkspaceQueryKey, type ContentRecord } from '@workspace/api-client-react';
 import { Page, PageHead, Skeleton, ErrorState, Empty, Notice, Mark } from '@/components/shell';
-import { ImageField, ConfirmDialog, useWorkspace } from '@/components/parts';
+import { ImageField, ConfirmDialog, useWorkspace, Toggle } from '@/components/parts';
 import { LinkedAccounts } from '@/components/linked-accounts';
 import { mfaState, errStatus, resetIdentity, clearPendingDrafts, PASSWORD_MIN, useRestricted, authFetch, errMsg, qp, safeReturn, useMe, useSite, useAct, str, fmtDate, ago, integration, downloadFile, recordHref, FALLBACK_NAME, INTEGRATION_OK } from '@/lib/fs';
 import { useToast } from '@/hooks/use-toast';
@@ -297,18 +297,19 @@ function CommitmentRow({ c }: { c: Record<string, unknown> }) {
   );
 }
 
-const NOTE_TYPE: Record<string, string> = { replies: 'Reply or follow update', events: 'Event update', tasks: 'Task update' };
-function Inbox({ items }: { items: Record<string, unknown>[] }) {
+const NOTE_TYPE: Record<string, string> = { issues: 'Issue update', replies: 'Reply or follow update', events: 'Event update', tasks: 'Task update' };
+function Inbox({ items, unreadCount }: { items: Record<string, unknown>[]; unreadCount?: number }) {
   const { run, pending } = useAct();
   const { toast } = useToast();
-  const unread = items.filter((n) => !n.readAt).length;
+  const unread = typeof unreadCount === 'number' ? unreadCount : items.filter((n) => !n.readAt).length;
+  const readAll = async () => { try { const r = await run('read-all-notifications'); toast({ title: r.ok ? (r.message || 'Inbox marked read') : 'Not updated', description: r.ok ? undefined : r.message, variant: r.ok ? undefined : 'destructive' }); } catch (e) { toast({ title: 'Not updated', description: errMsg(e), variant: 'destructive' }); } };
   const read = async (id: string) => { try { const r = await run('read-notification', id); if (!r.ok) toast({ title: 'Not updated', description: r.message, variant: 'destructive' }); } catch (e) { toast({ title: 'Not updated', description: errMsg(e), variant: 'destructive' }); } };
   return (
     <section aria-labelledby="inbox-h">
-      <div className="flex justify-between items-baseline rule pt-3 mb-3"><h2 id="inbox-h" className="font-display text-2xl">Inbox</h2><span className="meta" aria-live="polite">{unread} unread</span></div>
+      <div className="flex justify-between items-baseline rule pt-3 mb-3"><h2 id="inbox-h" className="font-display text-2xl">Inbox</h2><span className="flex gap-3 items-center"><span className="meta" aria-live="polite" data-testid="text-unread-count">{unread} unread</span>{unread > 0 && <button className="btn btn-ghost btn-sm" disabled={pending} onClick={readAll} data-testid="button-read-all">Mark all read</button>}</span></div>
       {items.length === 0 ? <p className="font-serif italic text-muted-foreground">No notifications. Replies to threads you follow, event changes and task updates appear here.</p> : (
         <ul className="divide-y divide-border">{items.map((n) => {
-          const id = String(n.id); const href = recordHref({ id: String(n.recordId), kind: String(n.kind), data: (n.data ?? {}) as never });
+          const id = String(n.id); const destination = recordHref({ id: String(n.recordId), kind: String(n.kind),parent:n.parent?String(n.parent):undefined, data: (n.data ?? {}) as never });const href=n.type==="replies"&&destination!=="#"?`${destination}#discussion`:destination;
           return (
             <li key={id} className={`py-3 flex flex-wrap justify-between gap-3 items-center ${n.readAt ? 'opacity-70' : ''}`}>
               <div>
@@ -319,6 +320,63 @@ function Inbox({ items }: { items: Record<string, unknown>[] }) {
             </li>
           );
         })}</ul>
+      )}
+    </section>
+  );
+}
+
+const KIND_NAME: Record<string, string> = { article: 'Story', topic: 'Discussion', issue: 'Issue', initiative: 'Initiative', event: 'Event', comment: 'Comment' };
+
+function Drafts({ drafts }: { drafts: Record<string, unknown>[] }) {
+  const { run, pending } = useAct();
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  if (drafts.length === 0) return null;
+  return (
+    <section aria-labelledby="drafts-h">
+      <div className="flex justify-between items-baseline rule pt-3 mb-3"><h2 id="drafts-h" className="font-display text-2xl">Unfinished drafts</h2><span className="meta">private to you</span></div>
+      <ul className="divide-y divide-border">{drafts.map((d) => {
+        const key = String(d.key); const rid = String(d.recordId ?? ''); const kind = String(d.kind ?? 'comment');
+        const href = kind === 'article' ? `/news/${rid}` : rid ? `/community/${rid}#discussion` : '#';
+        return (
+          <li key={key} className="py-3 flex flex-wrap justify-between gap-3 items-start" data-testid={`row-draft-${key}`}>
+            <div className="min-w-0 flex-1">
+              <p className="meta">{kind === 'comment' ? 'Reply draft' : 'Article draft'} · saved {ago(String(d.updatedAt ?? ''))}</p>
+              {d.title ? <p className="font-display text-lg">{String(d.title)}</p> : null}
+              <p className="font-serif text-muted-foreground line-clamp-2">{String(d.body ?? '')}</p>
+            </div>
+            <div className="flex gap-2">
+              {href !== '#' && <Link href={href} className="btn btn-outline btn-sm" data-testid={`link-resume-draft-${key}`}>Resume</Link>}
+              <button className="btn btn-ghost btn-sm" disabled={pending} data-testid={`button-delete-draft-${key}`} onClick={async () => { try { const r = await run('delete-draft', key, { version: typeof d.version === 'number' ? d.version : undefined }); toast({ title: r.ok ? 'Draft deleted' : 'Not deleted', description: r.ok ? undefined : r.message, variant: r.ok ? undefined : 'destructive' }); } catch (e) { qc.invalidateQueries({ queryKey: getGetWorkspaceQueryKey() }); toast({ title: 'Not deleted', description: errStatus(e) === 409 ? 'This draft was updated in another window, so it was kept. The list has been refreshed; check the newer text before deleting.' : errMsg(e), variant: 'destructive' }); } }}>Delete</button>
+            </div>
+          </li>
+        );
+      })}</ul>
+      <p className="hint mt-2">Reply drafts restore automatically when you return to the discussion. They are deleted once the reply posts.</p>
+    </section>
+  );
+}
+
+function Followed({ items }: { items: ContentRecord[] }) {
+  const issues = items.filter((r) => r.kind === 'issue');
+  const threads = items.filter((r) => r.kind !== 'issue');
+  return (
+    <section aria-labelledby="follow-h">
+      <h2 id="follow-h" className="font-display text-2xl rule pt-3 mb-3">Following</h2>
+      {items.length === 0 ? <p className="font-serif italic text-muted-foreground">Follow an issue or a discussion to get its updates in your inbox. <Link href="/issues" className="underline">Browse issues.</Link></p> : (
+        <div className="space-y-6">
+          {[['Issues', issues], ['Discussions and stories', threads]].map(([label, list]) => (list as ContentRecord[]).length > 0 && (
+            <div key={label as string}>
+              <p className="kicker mb-1">{label as string}</p>
+              <ul className="divide-y divide-border">{(list as ContentRecord[]).map((r) => (
+                <li key={r.id} className="py-3 flex flex-wrap justify-between gap-3 items-center" data-testid={`row-followed-${r.id}`}>
+                  <div className="min-w-0"><Link href={`${recordHref(r)}${r.kind === 'topic' ? '#discussion' : ''}`} className="font-display text-lg hover:text-primary">{r.title}</Link><span className="block meta">{KIND_NAME[r.kind] ?? r.kind} · updated {ago(r.updatedAt)}{typeof r.replyCount === 'number' ? ` · ${r.replyCount} responses` : ''}</span></div>
+                  <Toggle id={r.id} action="follow" label="Follow" onLabel="Unfollow" icon={Bell} kind={r.kind} />
+                </li>
+              ))}</ul>
+            </div>
+          ))}
+        </div>
       )}
     </section>
   );
@@ -456,7 +514,9 @@ export function Dashboard() {
               </dl>
             )}
             <OwnershipOffers offers={((ws.data as unknown as { ownershipOffers?: Record<string, unknown>[] }).ownershipOffers) ?? []} />
-            <Inbox items={((ws.data as unknown as { notifications?: Record<string, unknown>[] }).notifications) ?? []} />
+            <Inbox items={((ws.data as unknown as { notifications?: Record<string, unknown>[] }).notifications) ?? []} unreadCount={ws.data.unreadCount} />
+            <Drafts drafts={ws.data.drafts ?? []} />
+            <Followed items={ws.data.followed ?? []} />
             <Notices />
             <section>
               <h2 className="font-display text-2xl rule pt-3 mb-3">Commitments</h2>
@@ -470,7 +530,7 @@ export function Dashboard() {
             <section>
               <h2 className="font-display text-2xl rule pt-3 mb-3">Saved</h2>
               {ws.data.saved.length === 0 ? <p className="font-serif italic text-muted-foreground">Nothing saved. Use Save on any story or discussion.</p> : (
-                <ul className="divide-y divide-border">{ws.data.saved.map((r) => <li key={r.id} className="py-3"><Link href={recordHref(r)} className="font-display text-lg hover:text-primary">{r.title}</Link><span className="block meta">{r.kind} · {fmtDate(r.createdAt)}</span></li>)}</ul>
+                <ul className="divide-y divide-border">{ws.data.saved.map((r) => <li key={r.id} className="py-3 flex flex-wrap justify-between gap-3 items-center" data-testid={`row-saved-${r.id}`}><div className="min-w-0"><Link href={recordHref(r)} className="font-display text-lg hover:text-primary">{r.title}</Link><span className="block meta">{KIND_NAME[r.kind] ?? r.kind} · {fmtDate(r.createdAt)}</span></div><div className="flex gap-2"><Link href={`${recordHref(r)}${['article', 'topic'].includes(r.kind) ? '#discussion' : ''}`} className="btn btn-ghost btn-sm">Resume</Link><Toggle id={r.id} action="bookmark" label="Save" onLabel="Unsave" icon={Bookmark} kind={r.kind} /></div></li>)}</ul>
               )}
             </section>
           </div>
@@ -478,8 +538,9 @@ export function Dashboard() {
             <section className="panel p-5">
               <h2 className="kicker mb-3">Recognition</h2>
               {ws.data.achievements.length === 0 ? <p className="hint">Earned for onboarding, helpful answers, accepted sources and confirmed volunteering. Never for money or volume.</p> : (
-                <ul className="space-y-2">{ws.data.achievements.map((a, i) => <li key={i} className={`flex justify-between gap-2 ${a.revoked ? 'opacity-50 line-through' : ''}`}><span className="font-medium">{String(a.name ?? a.event)}</span><span className="meta">{String(a.evidence ?? '')}</span></li>)}</ul>
+                <ul className="space-y-3">{ws.data.achievements.map((a, i) => { const ev = String(a.evidence ?? ''); const href = ev.startsWith('/') && !ev.startsWith('//') ? ev : /^https?:\/\//.test(ev) ? ev : ''; return <li key={i} className={a.revoked ? 'opacity-50' : ''}><span className={`font-medium ${a.revoked ? 'line-through' : ''}`}>{String(a.name ?? a.event)}</span>{a.revoked ? <span className="chip ml-2">withdrawn</span> : null}<span className="block meta">{href ? <a href={href} className="underline">Evidence</a> : ev}{a.createdAt ? ` · ${fmtDate(String(a.createdAt))}` : ''}</span></li>; })}</ul>
               )}
+              <p className="hint mt-3">Recognition is private unless you choose to show it in <Link href="/account/profile" className="underline">Profile</Link>. You can hide it again at any time.</p>
             </section>
             <SafetyList interactions={ws.data.interactions} />
             <section className="panel p-5">
@@ -573,6 +634,7 @@ export function Profile() {
   const p = me?.profile ?? {};
   const [f, setF] = useState({ name: '', bio: '', locality: '', avatar: '', publicBio: false, publicAvatar: false, publicLocality: false, publicHistory: false, publicAchievements: false });
   const [prefs, setPrefs] = useState<Record<string, boolean>>({});
+  const [cadence, setCadence] = useState('in_app');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [init, setInit] = useState(false);
   const { restricted } = useRestricted();
@@ -584,9 +646,12 @@ export function Profile() {
   }, [me, init, p]);
   const prefSrc = ws.data?.preferences;
   useEffect(() => {
-    if (prefSrc) setPrefs(Object.fromEntries(Object.entries(prefSrc).filter(([, v]) => typeof v === 'boolean')) as Record<string, boolean>);
+    if (prefSrc) {
+      setPrefs({ issues: true, ...(Object.fromEntries(Object.entries(prefSrc).filter(([, v]) => typeof v === 'boolean')) as Record<string, boolean>) });
+      setCadence(typeof prefSrc.cadence === 'string' ? prefSrc.cadence : 'in_app');
+    }
   }, [prefSrc]);
-  const prefKeys = ['replies', 'events', 'tasks'];
+  const prefKeys = [['issues', 'Issues I follow: updates and outcomes'], ['replies', 'Replies'], ['events', 'Events'], ['tasks', 'Tasks']] as const;
   const { data: siteInfo } = useSite();
   const mailReady = (siteInfo?.integrations ?? []).some((i) => /mail|smtp|email/i.test(i.name) && INTEGRATION_OK.includes(i.status.toLowerCase()));
   const emailVerified = (me as { emailVerified?: boolean } | undefined)?.emailVerified === true;
@@ -607,6 +672,18 @@ export function Profile() {
               <label key={k} className="flex gap-3 items-center text-sm"><input type="checkbox" checked={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.checked })} />{l}</label>
             ))}
           </fieldset>
+          <section className="panel p-5 bg-muted/40" aria-labelledby="pv-h" data-testid="panel-profile-preview">
+            <h2 id="pv-h" className="kicker mb-3">Preview: what others will see after you save</h2>
+            <div className="flex gap-4 items-start">
+              {f.publicAvatar && f.avatar ? <img src={f.avatar} alt="" className="h-14 w-14 rounded-full object-cover" /> : <span className="grid place-items-center h-14 w-14 rounded-full bg-secondary font-display text-xl">{(f.name || '?').slice(0, 1).toUpperCase()}</span>}
+              <div className="min-w-0">
+                <p className="font-display text-2xl">{f.name || 'Your name'}</p>
+                {f.publicLocality && f.locality && <p className="meta">{f.locality}</p>}
+                {f.publicBio && f.bio && <p className="font-serif mt-2">{f.bio}</p>}
+                <p className="hint mt-2">{[f.publicHistory && 'recent contributions', f.publicAchievements && 'recognition'].filter(Boolean).join(' and ') ? `Also shows your ${[f.publicHistory && 'recent contributions', f.publicAchievements && 'recognition'].filter(Boolean).join(' and ')}.` : 'Only your display name is public.'}</p>
+              </div>
+            </div>
+          </section>
           {msg && <Notice tone={msg.ok ? 'ok' : 'bad'}>{msg.text}</Notice>}
           <div className="flex gap-2"><button className="btn btn-ink" disabled={pending || restricted} data-testid="button-save-profile">{pending ? 'Saving...' : 'Save profile'}</button>{me?.id && <Link href={`/people/${me.id}`} className="btn btn-ghost">View public profile</Link>}</div>
         </form>
@@ -616,9 +693,19 @@ export function Profile() {
           {!emailVerified && <p className="hint mb-3">Your email is not verified, so notices stay in your inbox here. Use Account &gt; Overview to send a verification email.</p>}
           {!mailReady && <p className="hint mb-3">This installation has not finished mail setup, so queued email may not be delivered.</p>}
           {ws.isLoading ? <Skeleton lines={3} /> : (
-            <form className="space-y-3" onSubmit={async (e) => { e.preventDefault(); try { const r = await run('preferences', undefined, prefs); toast({ title: r.ok ? 'Preferences saved' : 'Not saved', description: r.ok ? undefined : r.message, variant: r.ok ? undefined : 'destructive' }); } catch (x) { toast({ title: 'Could not save', description: errMsg(x), variant: 'destructive' }); } }}>
-              {prefKeys.map((k) => <label key={k} className="flex justify-between items-center text-sm capitalize gap-3">{k}<input type="checkbox" checked={!!prefs[k]} onChange={(e) => setPrefs({ ...prefs, [k]: e.target.checked })} /></label>)}
+            <form className="space-y-3" onSubmit={async (e) => { e.preventDefault(); try { const r = await run('preferences', undefined, { ...prefs, cadence: prefs.email ? cadence : 'in_app' }); toast({ title: r.ok ? 'Preferences saved' : 'Not saved', description: r.ok ? undefined : r.message, variant: r.ok ? undefined : 'destructive' }); } catch (x) { toast({ title: 'Could not save', description: errMsg(x), variant: 'destructive' }); } }}>
+              {prefKeys.map(([k, l]) => <label key={k} className="flex justify-between items-center text-sm gap-3">{l}<input type="checkbox" checked={!!prefs[k]} onChange={(e) => setPrefs({ ...prefs, [k]: e.target.checked })} data-testid={`checkbox-pref-${k}`} /></label>)}
               <label className="flex justify-between items-center text-sm gap-3 rule pt-3">Also email me about these updates<input type="checkbox" checked={!!prefs.email} onChange={(e) => setPrefs({ ...prefs, email: e.target.checked })} data-testid="checkbox-pref-email" /></label>
+              <div className="field">
+                <label className="label" htmlFor="pref-cadence">Email schedule</label>
+                <select id="pref-cadence" className="input" disabled={!prefs.email} value={prefs.email ? cadence : 'in_app'} onChange={(e) => setCadence(e.target.value)} data-testid="select-pref-cadence">
+                  <option value="in_app">Inbox only, no email</option>
+                  <option value="immediate">As they happen</option>
+                  <option value="daily">Daily digest</option>
+                  <option value="weekly">Weekly digest</option>
+                </select>
+                <p className="hint">{prefs.email ? 'This sets when email is scheduled. It does not confirm delivery, which depends on mail setup and your verified address.' : 'Email is off. Turn it on above to choose a schedule.'}</p>
+              </div>
               <button className="btn btn-outline btn-sm mt-2" disabled={pending}>Save preferences</button>
             </form>
           )}

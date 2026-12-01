@@ -37,7 +37,8 @@ export const GetSiteResponse = zod.object({
   "name": zod.string(),
   "status": zod.string(),
   "detail": zod.string()
-}))
+})),
+  "modules": zod.record(zod.string(), zod.boolean()).optional()
 })
 
 
@@ -65,7 +66,8 @@ export const ListRecordsQueryParams = zod.object({
   "page": zod.coerce.number().int().min(1).optional(),
   "parent": zod.coerce.string().optional(),
   "status": zod.coerce.string().optional(),
-  "category": zod.coerce.string().optional()
+  "category": zod.coerce.string().optional(),
+  "issueId": zod.coerce.string().optional()
 })
 
 export const ListRecordsResponse = zod.object({
@@ -235,6 +237,26 @@ export const GetWorkspaceResponse = zod.object({
   "replyCount": zod.int().optional(),
   "reactions": zod.int().optional()
 })),
+  "followed": zod.array(zod.object({
+  "id": zod.string(),
+  "kind": zod.string(),
+  "title": zod.string(),
+  "body": zod.string(),
+  "status": zod.string(),
+  "category": zod.string().optional(),
+  "parent": zod.string().optional(),
+  "authorId": zod.string().optional(),
+  "authorName": zod.string(),
+  "version": zod.int(),
+  "data": zod.record(zod.string(), zod.unknown()),
+  "createdAt": zod.string(),
+  "updatedAt": zod.string(),
+  "demonstration": zod.boolean(),
+  "replyCount": zod.int().optional(),
+  "reactions": zod.int().optional()
+})).optional(),
+  "drafts": zod.array(zod.record(zod.string(), zod.unknown())).optional(),
+  "unreadCount": zod.int().optional(),
   "commitments": zod.array(zod.record(zod.string(), zod.unknown())),
   "achievements": zod.array(zod.record(zod.string(), zod.unknown())),
   "preferences": zod.record(zod.string(), zod.unknown()),
@@ -248,6 +270,86 @@ export const GetWorkspaceResponse = zod.object({
   "name": zod.string(),
   "status": zod.string(),
   "detail": zod.string()
+}))
+})
+
+
+export const GetIssueHubParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const GetIssueHubResponse = zod.object({
+  "issue": zod.object({
+  "id": zod.string(),
+  "kind": zod.string(),
+  "title": zod.string(),
+  "body": zod.string(),
+  "status": zod.string(),
+  "category": zod.string().optional(),
+  "parent": zod.string().optional(),
+  "authorId": zod.string().optional(),
+  "authorName": zod.string(),
+  "version": zod.int(),
+  "data": zod.record(zod.string(), zod.unknown()),
+  "createdAt": zod.string(),
+  "updatedAt": zod.string(),
+  "demonstration": zod.boolean(),
+  "replyCount": zod.int().optional(),
+  "reactions": zod.int().optional()
+}),
+  "discussion": zod.object({
+  "id": zod.string(),
+  "kind": zod.string(),
+  "title": zod.string(),
+  "body": zod.string(),
+  "status": zod.string(),
+  "category": zod.string().optional(),
+  "parent": zod.string().optional(),
+  "authorId": zod.string().optional(),
+  "authorName": zod.string(),
+  "version": zod.int(),
+  "data": zod.record(zod.string(), zod.unknown()),
+  "createdAt": zod.string(),
+  "updatedAt": zod.string(),
+  "demonstration": zod.boolean(),
+  "replyCount": zod.int().optional(),
+  "reactions": zod.int().optional()
+}).optional(),
+  "related": zod.array(zod.object({
+  "id": zod.string(),
+  "kind": zod.string(),
+  "title": zod.string(),
+  "body": zod.string(),
+  "status": zod.string(),
+  "category": zod.string().optional(),
+  "parent": zod.string().optional(),
+  "authorId": zod.string().optional(),
+  "authorName": zod.string(),
+  "version": zod.int(),
+  "data": zod.record(zod.string(), zod.unknown()),
+  "createdAt": zod.string(),
+  "updatedAt": zod.string(),
+  "demonstration": zod.boolean(),
+  "replyCount": zod.int().optional(),
+  "reactions": zod.int().optional()
+})),
+  "updates": zod.array(zod.object({
+  "id": zod.string(),
+  "kind": zod.string(),
+  "title": zod.string(),
+  "body": zod.string(),
+  "status": zod.string(),
+  "category": zod.string().optional(),
+  "parent": zod.string().optional(),
+  "authorId": zod.string().optional(),
+  "authorName": zod.string(),
+  "version": zod.int(),
+  "data": zod.record(zod.string(), zod.unknown()),
+  "createdAt": zod.string(),
+  "updatedAt": zod.string(),
+  "demonstration": zod.boolean(),
+  "replyCount": zod.int().optional(),
+  "reactions": zod.int().optional()
 }))
 })
 

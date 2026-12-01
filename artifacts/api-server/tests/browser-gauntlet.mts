@@ -92,7 +92,7 @@ try{
       try{
         await page.goto(base+"/admin/settings");await page.locator("#s-mail").fill("operator@example.invalid");await page.locator("#s-policy").fill(`Demonstration policy ${run}`);await page.locator("#s-payee").fill("Demonstration legal payee");
         const response=page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname==="/api/action");
-        await page.getByRole("button",{name:/^Save/}).click();const saved=await response;expect(saved.status(),JSON.stringify(await saved.json())).toBe(200);
+        await page.getByTestId("button-save-settings").click();const saved=await response;expect(saved.status(),JSON.stringify(await saved.json())).toBe(200);
         await page.reload();await expect(page.locator("#s-mail")).toHaveValue("operator@example.invalid");await expect(page.locator("#s-policy")).toHaveValue(`Demonstration policy ${run}`);
         await page.goto(base+"/guidelines");await expect(page.getByText(`Demonstration policy ${run}`,{exact:true})).toBeVisible();
         await page.goto(base+"/privacy");await expect(page.locator('main a[href="mailto:operator@example.invalid"]')).toBeVisible();

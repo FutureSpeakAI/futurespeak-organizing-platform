@@ -290,3 +290,28 @@
 @layer base {
   h1, h2, h3, h4, p, li, td, th, a, span, dd, dt, blockquote, label { overflow-wrap: anywhere; }
 }
+
+@layer components {
+  .chip-ink { border-color: hsl(var(--ink)); background: hsl(var(--ink)); color: hsl(var(--paper)); }
+  .chip-sponsor { border-style: dashed; border-color: hsl(38 80% 45% / .7); color: hsl(var(--foreground)); background: transparent; }
+  .lead-head { font-size: clamp(2.15rem, 1.4rem + 3.6vw, 3.9rem); line-height: 1.02; text-wrap: balance; }
+  .issue-tab {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem 1rem;
+    padding: .85rem 1rem; border-left: 3px solid hsl(var(--accent));
+    background: hsl(var(--accent) / .07); border-radius: 0 var(--radius) var(--radius) 0;
+  }
+  .issue-tab:hover { background: hsl(var(--accent) / .13); }
+  .issue-list > li { border-bottom: 1px solid hsl(var(--border)); }
+  .issue-list > li:first-child { border-top: 1px solid hsl(var(--foreground) / .85); }
+  .timeline { position: relative; padding-left: 1.75rem; }
+  .timeline::before { content: ''; position: absolute; left: .45rem; top: .4rem; bottom: .4rem; width: 1px; background: hsl(var(--border)); }
+  .timeline-item { position: relative; padding-bottom: 2rem; }
+  .timeline-dot { position: absolute; left: -1.75rem; top: .1rem; display: grid; place-items: center; width: .95rem; height: 1.3rem; background: hsl(var(--background)); color: hsl(var(--primary)); }
+  .timeline-dot.is-outcome { color: hsl(var(--accent)); }
+  h1, h2 { text-wrap: balance; }
+  .reading p, .reading li { text-wrap: pretty; }
+}
+@media (max-width: 400px) {
+  .reading { font-size: 1.1rem; line-height: 1.68; }
+  .dropcap > p:first-child::first-letter { font-size: 3.4em; }
+}

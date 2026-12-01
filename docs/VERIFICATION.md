@@ -1,5 +1,25 @@
 # Verification record
 
+## Connected-journey pass
+
+The previous assessment below is historical baseline evidence, not a new universal rating.
+
+Seven new adversarial checks passed: current-role/native-session authorization, private issue children, draft discard/recreate ABA, both measured canonical-discussion lock orderings, current notification eligibility, truthful transport-attempt evidence, and provider-acceptance/database-failure recovery. The existing 54 backend tests, 14 focused browser regressions, 100 broad browser checks and eight connected public/member checks also passed during this pass. The 100-check run reported zero sampled axe findings and zero browser errors; that is not accessibility certification.
+
+Administration completed eight workflow groups and six focused checks against the restored generic production build, using real isolated native accounts and MFA. Earlier private-preview checks covered crop/replacement/Undo and the editor newsletter lifecycle. An owner newsletter harness initially selected a social post's identically named approval control; a campaign-specific request, successful database state and selected-panel assertion resolved that test defect. Browser-launch and enrollment-throttle failures are not counted as passes.
+
+The sixth focused check used an explicitly synthetic stored-positive provider-result fixture: the real owner UI finalized it locally once, reload showed the persisted state, a repeat returned 409, and record/job/version/audit remained unchanged. No provider was contacted. This proves local reconciliation controls, not actual provider acceptance or publication.
+
+A main-agent, whitelisted-environment clean installation completed 22 checks: blank PostgreSQL migrations, generic production startup, secure activation/replay refusal, persisted content/comment/media, restart, local SMTP capture, recovery and consent, durable-worker handling, synthetic signed webhook idempotency, documented populated CLI backup/restore, revoked authentication artifacts, fresh legitimate owner MFA, and invalidated confirmation with preserved unsubscribe. A populated installation also upgraded from the previously supported public revision and restored content, relationships, private drafts, participation and media into an empty target. Pending deliveries were quarantined and active contact permissions suspended. A restore count-check defect caused by deliberately retained unsubscribe capabilities was fixed and the failed scenario rerun successfully.
+
+The independent installation reviewer verified fresh frozen install/build/migrations and blank CLI restore/refusal/corruption behavior. Its execution guard prohibited runtime application testing. The 22 runtime checks and populated upgrade/restore were performed by the main agent, not that independent reviewer or an outside human.
+
+Provider fixtures and local SMTP are not actual Google/Apple/Microsoft, Stripe sandbox, cloud storage or live social/email verification. Operator activation, provider credentials/consent, manual assistive-technology testing and a human pilot remain separate gates. Laboratory performance reports must state build, viewport and CPU/network assumptions; synthetic interaction timing is not field INP.
+
+The post-fix production laboratory sampled home, article, issue and event in 24 fresh browser contexts: three runs per surface at 390 and 1440 pixels, 40 ms simulated latency, 10 Mbps download, 4× phone CPU slowdown and 1× desktop CPU, with reduced motion. Maximum observed LCP was 1,816 ms and cumulative layout-shift sum was 0.07925. Sampled keyboard event durations reached 88 ms; these are not field INP or a general interaction-performance guarantee. Reserved validated-image geometry fixed the measured article shift; consistent wide loading/loaded event containers fixed the event shift. Actual assistive technology, native browser zoom and real-world network/device distributions remain unverified.
+
+## Previous release assessment
+
 ## What was actually exercised
 
 - 54 API/integration regressions passed with zero failures/skips. These use isolated accounts/records, current-role and session-MFA checks, negative authorization/privacy requests, real database persistence, safe upload handling, and controlled database-lock interleavings. The expanded MFA test includes challenged sign-in, single-use backup codes, older/simultaneous sessions, demotion and authenticator reset; the immutable-upload test replaces staging bytes while finalization demonstrably waits on a database lock.

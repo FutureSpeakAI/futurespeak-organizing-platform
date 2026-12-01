@@ -10,12 +10,13 @@ import { actor,requireActor } from "./auth";
 import { exportAccount } from "./actions";
 import { hash } from "./mail";
 import sharp from "sharp";
+import {moduleEnabled} from "./modules";
 
 export const escape=(s:any)=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]!));
 export const publicRouter:IRouter=Router();
 publicRouter.get("/public-meta/:id",async(req,res)=>{
-  const row=await record(String(req.params.id));assert(["article","topic","initiative","event"].includes(row.kind)&&readable(null,row),404,"Public content not found.");
-  const cfg=await site(); const path=row.kind==="article"?"news":row.kind==="topic"?"community":row.kind==="initiative"?"initiatives":"events";
+  const row=await record(String(req.params.id));assert(["article","topic","initiative","event","issue"].includes(row.kind)&&readable(null,row),404,"Public content not found.");
+  const cfg=await site(); const path=({article:"news",topic:"community",initiative:"initiatives",event:"events",issue:"issues"} as Record<string,string>)[row.kind];
   res.json({title:`${row.title} — ${cfg.name}`,description:row.data.excerpt||row.body.slice(0,180),url:`${cfg.canonicalUrl.replace(/\/$/,"")}/${path}/${row.id}`,image:`${cfg.canonicalUrl.replace(/\/$/,"")}/api/share/${row.id}.png`,html:`<article><h1>${escape(row.title)}</h1><p>${escape(row.author_name)}</p>${row.body.split("\n\n").map((p:string)=>`<p>${escape(p)}</p>`).join("")}</article>`});
 });
 publicRouter.get("/feed",async(_req,res)=>{
@@ -23,12 +24,14 @@ publicRouter.get("/feed",async(_req,res)=>{
   res.type("application/rss+xml").send(`<?xml version="1.0"?><rss version="2.0"><channel><title>${escape(cfg.name)}</title><link>${escape(cfg.canonicalUrl)}</link><description>${escape(cfg.tagline)}</description>${rows.map(r=>`<item><title>${escape(r.title)}</title><link>${escape(`${cfg.canonicalUrl}/news/${r.id}`)}</link><guid>${escape(`${cfg.canonicalUrl}/news/${r.id}`)}</guid><description>${escape(r.data.excerpt||r.body.slice(0,500))}</description><pubDate>${new Date(r.created_at).toUTCString()}</pubDate></item>`).join("")}</channel></rss>`);
 });
 publicRouter.get("/sitemap",async(_req,res)=>{
-  const cfg=await site();const rows=await query("SELECT id,kind,updated_at FROM content WHERE kind IN('article','topic','initiative','event') AND status='published' LIMIT 10000");
-  const path:Record<string,string>={article:"news",topic:"community",initiative:"initiatives",event:"events"};
-  res.type("application/xml").send(`<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${["","news","community","initiatives","events"].map(p=>`<url><loc>${escape(`${cfg.canonicalUrl}/${p}`)}</loc></url>`).join("")}${rows.map(r=>`<url><loc>${escape(`${cfg.canonicalUrl}/${path[r.kind]}/${r.id}`)}</loc><lastmod>${new Date(r.updated_at).toISOString()}</lastmod></url>`).join("")}</urlset>`);
+  const cfg=await site();const candidates=await query("SELECT id,kind,updated_at FROM content WHERE kind IN('article','topic','initiative','event','issue') AND status='published' LIMIT 10000");
+  const rows=candidates.filter(r=>moduleEnabled(r.kind,cfg.modules));
+  const path:Record<string,string>={article:"news",topic:"community",initiative:"initiatives",event:"events",issue:"issues"};
+  const destinations=["","news",...(cfg.modules.community?["community"]:[]),...(cfg.modules.organizing?["initiatives","events"]:[]),...(cfg.modules.issues?["issues"]:[])];
+  res.type("application/xml").send(`<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${destinations.map(p=>`<url><loc>${escape(`${cfg.canonicalUrl}/${p}`)}</loc></url>`).join("")}${rows.map(r=>`<url><loc>${escape(`${cfg.canonicalUrl}/${path[r.kind]}/${r.id}`)}</loc><lastmod>${new Date(r.updated_at).toISOString()}</lastmod></url>`).join("")}</urlset>`);
 });
 publicRouter.get("/share/:file",async(req,res)=>{
-  const png=String(req.params.file).endsWith(".png");const id=String(req.params.file).replace(/\.(svg|png)$/,"");const row=await record(id);assert(readable(null,row)&&["article","topic","initiative","event"].includes(row.kind),404,"Public content not found.");
+  const png=String(req.params.file).endsWith(".png");const id=String(req.params.file).replace(/\.(svg|png)$/,"");const row=await record(id);assert(readable(null,row)&&["article","topic","initiative","event","issue"].includes(row.kind),404,"Public content not found.");
   const cfg=await site();const words=row.title.match(/.{1,35}(?:\s|$)/g)||[row.title.slice(0,35)];
   const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630"><rect width="1200" height="630" fill="#07162e"/><rect x="60" y="65" width="80" height="8" fill="${escape(cfg.primary)}"/><text x="60" y="140" fill="white" font-family="sans-serif" font-size="34">${escape(cfg.name)}</text>${words.slice(0,4).map((w:string,i:number)=>`<text x="60" y="${240+i*70}" fill="white" font-family="Georgia,serif" font-size="54">${escape(w.trim())}</text>`).join("")}<text x="60" y="575" fill="#92d7ec" font-family="sans-serif" font-size="24">${escape(cfg.tagline)}</text></svg>`;
   res.type(png?"image/png":"image/svg+xml").set("Content-Disposition",`inline; filename="share-${id}.${png?"png":"svg"}"`).send(png?await sharp(Buffer.from(svg)).png().toBuffer():svg);

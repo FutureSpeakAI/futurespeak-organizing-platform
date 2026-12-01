@@ -18,6 +18,8 @@ export const SiteSupportMode = {
   live: 'live',
 } as const;
 
+export type SiteModules = {[key: string]: boolean};
+
 export interface IntegrationStatus {
   name: string;
   status: string;
@@ -45,6 +47,7 @@ export interface Site {
   setupRequired: boolean;
   setupEnabled?: boolean;
   integrations: IntegrationStatus[];
+  modules?: SiteModules;
 }
 
 export interface FlexibleData {[key: string]: unknown}
@@ -118,6 +121,9 @@ export interface ActionResult {
 
 export interface Workspace {
   saved: ContentRecord[];
+  followed?: ContentRecord[];
+  drafts?: FlexibleData[];
+  unreadCount?: number;
   commitments: FlexibleData[];
   achievements: FlexibleData[];
   preferences: FlexibleData;
@@ -128,6 +134,13 @@ export interface Workspace {
   interactions: FlexibleData[];
   counts: FlexibleData;
   integrations: IntegrationStatus[];
+}
+
+export interface IssueHub {
+  issue: ContentRecord;
+  discussion?: ContentRecord;
+  related: ContentRecord[];
+  updates: ContentRecord[];
 }
 
 export type ListRecordsParams = {
@@ -141,5 +154,6 @@ page?: number;
 parent?: string;
 status?: string;
 category?: string;
+issueId?: string;
 };
 

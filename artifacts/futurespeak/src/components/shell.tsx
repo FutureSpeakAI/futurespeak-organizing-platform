@@ -2,8 +2,9 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
 import { useQueryClient } from '@tanstack/react-query';
 import { Menu, Search, X, LogOut, AlertTriangle, RotateCw, ShieldCheck } from 'lucide-react';
-import { FALLBACK_NAME, authFetch, hexToHsl, useMe, useSite, STAFF, errMsg, here, resetIdentity, clearPendingDrafts, useRestricted, fmtDate, revealDestination } from '@/lib/fs';
+import { FALLBACK_NAME, authFetch, hexToHsl, useMe, useSite, STAFF, errMsg, here, resetIdentity, clearPendingDrafts, useRestricted, fmtDate, revealDestination, useModules } from '@/lib/fs';
 import { useToast } from '@/hooks/use-toast';
+import { useGetWorkspace, getGetWorkspaceQueryKey } from '@workspace/api-client-react';
 
 export function Mark({ size = 34, className = '' }: { size?: number; className?: string }) {
   return (
@@ -27,13 +28,18 @@ export function Brand({ compact = false }: { compact?: boolean }) {
   );
 }
 
-const NAV = [
-  ['/news', 'News'],
-  ['/community', 'Community'],
-  ['/initiatives', 'Take action'],
-  ['/events', 'Events'],
-  ['/support', 'Support'],
+const NAV_ALL = [
+  ['/news', 'News', ''],
+  ['/issues', 'Issues', 'issues'],
+  ['/community', 'Community', 'community'],
+  ['/initiatives', 'Take action', 'organizing'],
+  ['/events', 'Events', 'organizing'],
+  ['/support', 'Support', 'support'],
 ] as const;
+function useNav() {
+  const mods = useModules();
+  return NAV_ALL.filter(([, , m]) => !m || mods[m]).map(([h, l]) => [h, l] as const);
+}
 
 function Header() {
   const [loc, nav] = useLocation();
@@ -42,7 +48,11 @@ function Header() {
   const qc = useQueryClient();
   const { toast } = useToast();
   useEffect(() => setOpen(false), [loc]);
+  useEffect(()=>{if(!open)return;const close=(event:KeyboardEvent)=>{if(event.key==='Escape'){setOpen(false);document.querySelector<HTMLButtonElement>('[data-testid="button-menu"]')?.focus();}};window.addEventListener('keydown',close);return()=>window.removeEventListener('keydown',close);},[open]);
   const staff = me?.roles?.some((r) => STAFF.includes(r));
+  const NAV = useNav();
+  const { data: ws } = useGetWorkspace({ query: { enabled: !!me?.authenticated, queryKey: getGetWorkspaceQueryKey(), staleTime: 30_000 } });
+  const unread = ws?.unreadCount ?? (ws?.notifications ?? []).filter((n) => !n.readAt).length;
 
   async function signOut() {
     try {
@@ -58,8 +68,8 @@ function Header() {
 
   return (
     <header className="sticky top-0 z-40 bg-background/92 backdrop-blur border-b border-border">
-      <div className="mx-auto max-w-[1320px] px-4 md:px-8 h-16 flex items-center gap-6">
-        <Brand />
+      <div className="mx-auto max-w-[1320px] px-3 sm:px-4 md:px-8 h-14 sm:h-16 flex items-center gap-3 sm:gap-6">
+        <Brand compact />
         <nav aria-label="Primary" className="hidden lg:flex items-center gap-1 ml-4">
           {NAV.map(([h, l]) => {
             const active = loc === h || loc.startsWith(h + '/');
@@ -80,6 +90,7 @@ function Header() {
               <Link href="/account" className="btn btn-ghost btn-sm" data-testid="link-account">
                 <span className="grid place-items-center h-7 w-7 rounded-full bg-primary text-primary-foreground text-xs font-semibold">{(me.name || '?').slice(0, 1).toUpperCase()}</span>
                 <span className="max-w-[120px] truncate">{me.name}</span>
+                {unread > 0 && <span className="chip chip-accent" data-testid="text-unread-badge" aria-label={`${unread} unread notifications`}>{unread}</span>}
               </Link>
               <button className="btn btn-ghost btn-sm" onClick={signOut} aria-label="Sign out" data-testid="button-signout"><LogOut size={16} /></button>
             </div>
@@ -100,7 +111,7 @@ function Header() {
           <div className="rule-thin my-3" />
           {me?.authenticated ? (
             <>
-              <Link href="/account" className="py-2">Your account</Link>
+              <Link href="/account" className="py-2 flex gap-2 items-center">Your account{unread > 0 && <span className="chip chip-accent">{unread} unread</span>}</Link>
               {staff && <Link href="/admin" className="py-2">Editorial desk</Link>}
               <button className="text-left py-2 text-destructive" onClick={signOut}>Sign out</button>
             </>
@@ -118,6 +129,8 @@ function Header() {
 
 function Footer() {
   const { data: site } = useSite();
+  const nav = useNav();
+  const mods = useModules();
   const name = site?.name || FALLBACK_NAME;
   return (
     <footer className="band mt-24">
@@ -132,12 +145,12 @@ function Footer() {
         </div>
         <div className="flex flex-col gap-2 text-sm">
           <p className="kicker mb-1">Publication</p>
-          <Link href="/news">News</Link><Link href="/community">Community</Link><Link href="/initiatives">Take action</Link><Link href="/events">Events</Link>
+          {nav.filter(([h]) => h !== '/support').map(([h, l]) => <Link key={h} href={h}>{l}</Link>)}
         </div>
         <div className="flex flex-col gap-2 text-sm">
           <p className="kicker mb-1">House rules</p>
-          <Link href="/guidelines">Guidelines</Link><Link href="/privacy">Privacy</Link><Link href="/support">Support & sponsors</Link>
-          <a href="/api/feed">RSS feed</a><a href="/api/sitemap">Sitemap</a>
+          <Link href="/guidelines">Guidelines</Link><Link href="/privacy">Privacy</Link>{mods.support && <Link href="/support">Support & sponsors</Link>}
+          {mods.distribution && <a href="/api/feed">RSS feed</a>}<a href="/api/sitemap">Sitemap</a>
         </div>
         <div className="flex flex-col gap-2 text-sm">
           <p className="kicker mb-1">Open source</p>
@@ -291,7 +304,7 @@ export function Empty({ title, body, children }: { title: string; body?: string;
         <path d="M24 40c0-12 8-20 20-20" stroke="hsl(var(--primary))" strokeWidth="3" fill="none" strokeLinecap="round" />
         <circle cx="62" cy="8" r="4" fill="hsl(var(--ink))" />
       </svg>
-      <h3 className="font-display text-2xl">{title}</h3>
+      <h2 className="font-display text-2xl">{title}</h2>
       {body && <p className="text-muted-foreground max-w-md">{body}</p>}
       {children}
     </div>

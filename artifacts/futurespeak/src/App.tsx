@@ -9,6 +9,7 @@ import { Layout } from '@/components/shell';
 import { Home, NewsList, Article, CommunityList, Topic, Initiatives, Initiative, Events, EventPage, SearchPage, Support, Guidelines, Privacy, Unsubscribe, NewsletterConfirm, Person } from '@/pages/public';
 import { Login, Register, Recover, Reset, TwoFactor, Dashboard, Profile, Security, Setup } from '@/pages/account';
 import { Admin } from '@/pages/admin';
+import { IssuesList, IssuePage } from '@/components/issues';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -27,6 +28,8 @@ function Router() {
           <Route path="/" component={Home} />
           <Route path="/news" component={NewsList} />
           <Route path="/news/:id" component={Article} />
+          <Route path="/issues" component={IssuesList} />
+          <Route path="/issues/:id" component={IssuePage} />
           <Route path="/community" component={CommunityList} />
           <Route path="/community/:id" component={Topic} />
           <Route path="/initiatives" component={Initiatives} />

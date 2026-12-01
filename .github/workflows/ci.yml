@@ -44,9 +44,12 @@ jobs:
           NODE_ENV=production pnpm --filter @workspace/api-server worker > /tmp/futurespeak-worker-ci.log 2>&1 &
           for i in $(seq 1 40); do curl --fail http://localhost:3000/api/healthz && break || sleep 1; done
       - run: pnpm --filter @workspace/api-server test
+      - run: pnpm --filter @workspace/api-server exec tsx tests/improvement-security.mts
       - run: pnpm --filter @workspace/api-server exec playwright install --with-deps chromium
       - run: pnpm --filter @workspace/api-server exec tsx tests/browser-gauntlet.mts
       - run: pnpm --filter @workspace/api-server exec tsx tests/review-regressions.mts
+      - run: pnpm --filter @workspace/api-server exec tsx tests/improvement-public-member.mts
+      - run: pnpm --filter @workspace/api-server exec tsx tests/improvement-admin.mts
       - uses: actions/upload-artifact@v4
         if: always()
         with:

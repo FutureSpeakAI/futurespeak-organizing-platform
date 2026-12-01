@@ -6,6 +6,7 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { IntegrationStatus } from './integrationStatus';
+import type { SiteModules } from './siteModules';
 import type { SiteSupportMode } from './siteSupportMode';
 
 export interface Site {
@@ -29,4 +30,5 @@ export interface Site {
   setupRequired: boolean;
   setupEnabled?: boolean;
   integrations: IntegrationStatus[];
+  modules?: SiteModules;
 }

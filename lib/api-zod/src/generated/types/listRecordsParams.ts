@@ -17,4 +17,5 @@ page?: number;
 parent?: string;
 status?: string;
 category?: string;
+issueId?: string;
 };

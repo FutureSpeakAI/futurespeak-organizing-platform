@@ -210,6 +210,8 @@ export function recordHref(r: Linkable): string {
     case 'topic': return `/community/${r.id}`;
     case 'initiative': return `/initiatives/${r.id}`;
     case 'event': return `/events/${r.id}`;
+    case 'issue': return `/issues/${r.id}`;
+    case 'issue-update': return r.parent ? `/issues/${r.parent}#update-${r.id}` : '#';
     default: return '#';
   }
 }
@@ -253,4 +255,28 @@ export function useRestricted(): { restricted: boolean; status: string; reason: 
 
 export function copyText(t: string): Promise<boolean> {
   return navigator.clipboard?.writeText(t).then(() => true, () => false) ?? Promise.resolve(false);
+}
+
+/* ---------- runtime modules ---------- */
+export type ModuleName = 'issues' | 'community' | 'organizing' | 'support' | 'advertising' | 'distribution';
+/** Modules default to enabled; only an explicit `false` turns one off. */
+export function useModules(): Record<ModuleName, boolean> {
+  const { data: site } = useSite();
+  const m = (site?.modules ?? {}) as Record<string, boolean | undefined>;
+  const on = (k: ModuleName) => m[k] !== false;
+  return { issues: on('issues'), community: on('community'), organizing: on('organizing'), support: on('support'), advertising: on('advertising'), distribution: on('distribution') };
+}
+
+/* ---------- content type labels ---------- */
+export const CONTENT_TYPES: Record<string, { label: string; tone: string }> = {
+  editorial: { label: 'Editorial', tone: '' },
+  report: { label: 'Editorial', tone: '' },
+  opinion: { label: 'Opinion', tone: 'chip-warn' },
+  member: { label: 'Member post', tone: 'chip-accent' },
+  announcement: { label: 'Announcement', tone: 'chip-ink' },
+  sponsored: { label: 'Sponsored', tone: 'chip-sponsor' },
+};
+export function contentType(d: FlexibleData | undefined) {
+  const t = str(d, 'contentType') || 'editorial';
+  return CONTENT_TYPES[t] ?? { label: t, tone: '' };
 }

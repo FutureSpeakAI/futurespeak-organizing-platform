@@ -55,24 +55,59 @@ jobs:
           tar -tzf /tmp/source.tar.gz > /tmp/source-files.txt
           grep -q 'artifacts/api-server/src/' /tmp/source-files.txt
           grep -q 'artifacts/futurespeak/src/' /tmp/source-files.txt
-      - name: Verify non-root media-volume writes and restart persistence
+      - name: Verify non-root media and private configuration survive recreation
         shell: bash
         run: |
           docker compose exec -T web node -e '
             const fs=require("node:fs");
             if(process.getuid()===0)process.exit(1);
-            fs.writeFileSync("/media/container-verification.txt","persistent isolated test data");'
-          docker compose restart web worker
+            fs.writeFileSync("/media/container-verification.txt","persistent isolated test data");
+            fs.writeFileSync("/private/brand.svg","<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"><circle cx=\"4\" cy=\"4\" r=\"3\"/></svg>");'
+          docker compose up -d --no-deps --force-recreate web worker
           for i in $(seq 1 60); do
             curl --fail --silent http://localhost:3000/api/healthz >/dev/null && break || sleep 2
           done
           curl --fail --silent http://localhost:3000/api/healthz >/dev/null
           docker compose exec -T web node -e '
-            if(require("node:fs").readFileSync("/media/container-verification.txt","utf8")!=="persistent isolated test data")process.exit(1);'
+            const fs=require("node:fs");
+            if(fs.readFileSync("/media/container-verification.txt","utf8")!=="persistent isolated test data")process.exit(1);
+            if(!fs.readFileSync("/private/brand.svg","utf8").includes("<circle"))process.exit(1);'
           test -n "$(docker compose ps --status running --quiet worker)"
+          docker compose exec -T worker node -e 'if(!require("node:fs").existsSync("/private/brand.svg"))process.exit(1)'
+      - name: Restore a documented bundle into a fresh Compose project
+        shell: bash
+        run: |
+          docker compose exec -T -w /app/artifacts/api-server web node --input-type=module -e '
+            import pg from "pg";const p=new pg.Pool({connectionString:process.env.DATABASE_URL});
+            await p.query("INSERT INTO content(id,kind,title,body,status,demonstration) VALUES($1,$2,$3,$4,$5,true)",["d6b80f84-0c33-4a23-8942-1548f15fcc11","article","FIXTURE ONLY container recovery","Fictional recovery evidence; no reporting or external delivery.","published"]);await p.end();'
+          docker compose exec -T web node artifacts/api-server/dist/operations-cli.mjs backup
+          bundle="$(docker compose exec -T web node -e 'const fs=require("node:fs");const a=fs.readdirSync("/backups").filter(n=>fs.existsSync("/backups/"+n+"/manifest.json"));if(a.length!==1)process.exit(1);console.log(a[0]);')"
+          mkdir -p generated-artifacts/container-private-bundle
+          docker compose cp -a "web:/backups/$bundle/." generated-artifacts/container-private-bundle/
+          docker compose stop web worker
+          docker compose -p restorecheck build web migrate
+          docker compose -p restorecheck up -d db
+          for i in $(seq 1 60); do
+            docker compose -p restorecheck exec -T db pg_isready -U futurespeak && break || sleep 2
+          done
+          docker compose -p restorecheck run --rm --no-deps \
+            -e RESTORE_CONFIRMATION='RESTORE INTO EMPTY DATABASE' \
+            -v "$PWD/generated-artifacts/container-private-bundle:/restore:ro" \
+            web node artifacts/api-server/dist/operations-cli.mjs restore /restore
+          docker compose -p restorecheck run --rm --no-deps migrate
+          docker compose -p restorecheck up -d web
+          for i in $(seq 1 60); do
+            curl --fail --silent http://localhost:3000/api/healthz >/dev/null && break || sleep 2
+          done
+          curl --fail --silent http://localhost:3000/api/records/article/d6b80f84-0c33-4a23-8942-1548f15fcc11 | grep -q 'FIXTURE ONLY container recovery'
+          docker compose -p restorecheck exec -T web node -e 'if(!require("node:fs").readFileSync("/private/brand.svg","utf8").includes("<circle"))process.exit(1)'
       - name: Diagnostic logs
         if: failure()
-        run: docker compose logs --no-color --tail 120 web worker migrate
+        run: |
+          docker compose logs --no-color --tail 120 web worker migrate
+          docker compose -p restorecheck logs --no-color --tail 120 web migrate
       - name: Remove isolated containers and volumes
         if: always()
-        run: docker compose down --volumes --remove-orphans
+        run: |
+          docker compose down --volumes --remove-orphans
+          docker compose -p restorecheck down --volumes --remove-orphans

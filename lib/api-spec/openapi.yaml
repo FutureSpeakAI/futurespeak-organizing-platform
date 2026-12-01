@@ -44,6 +44,7 @@ paths:
         - { name: parent, in: query, schema: { type: string } }
         - { name: status, in: query, schema: { type: string } }
         - { name: category, in: query, schema: { type: string } }
+        - { name: issueId, in: query, schema: { type: string } }
       responses:
         "200":
           description: Authorized paginated records
@@ -114,6 +115,17 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Workspace" }
+  /issues/{id}/hub:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getIssueHub
+      responses:
+        "200":
+          description: Authorized issue explanation, canonical conversation and connected public records
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssueHub" }
 components:
   schemas:
     HealthStatus:
@@ -145,6 +157,7 @@ components:
         setupRequired: { type: boolean }
         setupEnabled: { type: boolean }
         integrations: { type: array, items: { $ref: "#/components/schemas/IntegrationStatus" } }
+        modules: { type: object, additionalProperties: { type: boolean } }
     IntegrationStatus:
       type: object
       required: [name, status, detail]
@@ -230,6 +243,9 @@ components:
       required: [saved, commitments, achievements, preferences, interactions, counts, integrations]
       properties:
         saved: { type: array, items: { $ref: "#/components/schemas/ContentRecord" } }
+        followed: { type: array, items: { $ref: "#/components/schemas/ContentRecord" } }
+        drafts: { type: array, items: { $ref: "#/components/schemas/FlexibleData" } }
+        unreadCount: { type: integer }
         commitments: { type: array, items: { $ref: "#/components/schemas/FlexibleData" } }
         achievements: { type: array, items: { $ref: "#/components/schemas/FlexibleData" } }
         preferences: { $ref: "#/components/schemas/FlexibleData" }
@@ -240,3 +256,11 @@ components:
         interactions: { type: array, items: { $ref: "#/components/schemas/FlexibleData" } }
         counts: { $ref: "#/components/schemas/FlexibleData" }
         integrations: { type: array, items: { $ref: "#/components/schemas/IntegrationStatus" } }
+    IssueHub:
+      type: object
+      required: [issue, related, updates]
+      properties:
+        issue: { $ref: "#/components/schemas/ContentRecord" }
+        discussion: { $ref: "#/components/schemas/ContentRecord" }
+        related: { type: array, items: { $ref: "#/components/schemas/ContentRecord" } }
+        updates: { type: array, items: { $ref: "#/components/schemas/ContentRecord" } }

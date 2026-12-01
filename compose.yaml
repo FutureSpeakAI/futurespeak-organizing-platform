@@ -25,12 +25,16 @@ services:
     env_file: .env
     environment:
       MEDIA_DIR: /media
+      BACKUP_DIR: /backups
+      PRIVATE_CONFIG_DIR: /private
       WORKER_IN_WEB: "false"
       SOURCE_ARCHIVE: ${SOURCE_ARCHIVE:-/app/corresponding-source.tar.gz}
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
       - media:/media
+      - backups:/backups
+      - private:/private
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -44,10 +48,12 @@ services:
     env_file: .env
     environment:
       MEDIA_DIR: /media
+      PRIVATE_CONFIG_DIR: /private
     working_dir: /app/artifacts/api-server
     command: ["node","--import","tsx","src/platform/worker.ts"]
     volumes:
       - media:/media
+      - private:/private
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -55,3 +61,5 @@ services:
 volumes:
   database:
   media:
+  backups:
+  private:

@@ -23,16 +23,35 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { SettingsFields, type SettingsForm } from '@/pages/account';
 import { mfaState, useMe, useSite, useAct, errMsg, str, arr, fmtDate, ago, hasRole, STAFF, recordHref, downloadJson, INTEGRATION_OK, integrationLabel } from '@/lib/fs';
 import { useToast } from '@/hooks/use-toast';
+import { EventFollowup, OperationalHealth, ModuleSettings } from '@/components/operations';
+import {SocialComposerDetails} from '@/components/social-composer';
 
 type FieldType = 'record' | 'records' | 'text' | 'textarea' | 'list' | 'datetime' | 'number' | 'select' | 'image' | 'url';
 type Field = { key: string; label: string; type: FieldType; ref?: string; options?: string[]; data?: boolean; hint?: string; alt?: string };
 type KindCfg = { kind: string; label: string; statuses: string[]; fields: Field[]; parentLabel?: string };
 
 const K: Record<string, KindCfg> = {
+  issue: {kind:'issue',label:'Issues',statuses:['draft','published','unpublished'],fields:[
+    {key:'explainedAt',label:'Explanation date',type:'datetime',data:true},
+    {key:'status',label:'Current situation',type:'text',data:true},
+    {key:'discussionId',label:'Canonical discussion (existing article or topic ID; blank means discuss here)',type:'text',data:true},
+    {key:'organizers',label:'Assigned organizer member IDs',type:'list',data:true},
+    {key:'sourceLinks',label:'Sources (one URL per line)',type:'list',data:true},
+    {key:'openQuestions',label:'Open questions',type:'list',data:true},
+  ]},
+  'issue-update': {kind:'issue-update',label:'Issue updates and outcomes',statuses:['draft','published','unpublished'],fields:[
+    {key:'issueId',label:'Issue',type:'record',ref:'issue',data:true},
+    {key:'updateType',label:'Update type',type:'select',options:['update','outcome'],data:true},
+    {key:'occurredAt',label:'When this happened',type:'datetime',data:true},
+    {key:'eventId',label:'Related event',type:'record',ref:'event',data:true},
+    {key:'evidenceLinks',label:'Supporting evidence URLs',type:'list',data:true},
+    {key:'sourceRecordIds',label:'Supporting published records',type:'records',ref:'article',data:true},
+    {key:'remainingWork',label:'Remaining work (one item per line)',type:'list',data:true},
+  ]},
   article: { kind: 'article', label: 'Stories', statuses: ['draft', 'submitted', 'review', 'scheduled', 'published', 'unpublished'], fields: [
     { key: 'excerpt', label: 'Standfirst / excerpt', type: 'textarea', data: true },
     { key: 'byline', label: 'Byline', type: 'text', data: true },
-    { key: 'contentType', label: 'Content type', type: 'select', options: ['editorial', 'opinion', 'member'], data: true },
+    { key: 'contentType', label: 'Content type', type: 'select', options: ['editorial', 'opinion', 'member','announcement','sponsored'], data: true },
     { key: 'image', label: 'Lead image', type: 'image', data: true, alt: 'imageAlt' },
     { key: 'tags', label: 'Tags', type: 'list', data: true, hint: 'Comma separated' },
     { key: 'sourceLinks', label: 'Source links', type: 'list', data: true, hint: 'One URL per line' },
@@ -69,7 +88,7 @@ const K: Record<string, KindCfg> = {
     { key: 'organizers', label: 'Organizers', type: 'list', data: true },
     { key: 'dueAt', label: 'Due', type: 'datetime', data: true },
   ] },
-  ad: { kind: 'ad', label: 'Ads', statuses: ['draft', 'pending', 'approved', 'rejected'], fields: [
+  ad: { kind: 'ad', label: 'Ads', statuses: ['draft', 'pending', 'approved', 'paused', 'expired', 'removed', 'rejected'], fields: [
     { key: 'image', label: 'Creative', type: 'image', data: true, alt: 'imageAlt' },
     { key: 'url', label: 'Destination URL', type: 'url', data: true },
     { key: 'placement', label: 'Placement', type: 'select', options: ['home', 'article', 'community', 'events'], data: true },
@@ -86,15 +105,17 @@ const K: Record<string, KindCfg> = {
   ] },
   inquiry: { kind: 'inquiry', label: 'Sponsor inquiries', statuses: ['open', 'closed'], fields: [] },
 };
+for(const kind of ['article','topic','initiative','event','task'])K[kind].fields.push({key:'issueId',label:'Related issue (optional)',type:'record',ref:'issue',data:true});
 
 const AREAS: { slug: string; label: string; roles: string[]; kinds: string[]; blurb: string }[] = [
+  {slug:'issues',label:'Issues & outcomes',roles:['editor','organizer'],kinds:['issue','issue-update'],blurb:'Connect dated reporting, one discussion, opportunities, evidence and remaining work.'},
   { slug: 'publishing', label: 'Publishing', roles: ['editor'], kinds: ['article'], blurb: 'Draft, review, schedule and correct stories.' },
   { slug: 'community', label: 'Community', roles: ['moderator'], kinds: ['report', 'appeal', 'topic', 'comment', 'achievement-rule'], blurb: 'Reports first. Then threads, appeals and recognition rules.' },
   { slug: 'organizing', label: 'Organizing', roles: ['organizer'], kinds: ['initiative', 'event', 'task'], blurb: 'Initiatives, events, rosters and task confirmation.' },
   { slug: 'people', label: 'People', roles: ['moderator'], kinds: [], blurb: 'Member restrictions, recognition and (owner only) roles.' },
   { slug: 'money', label: 'Money', roles: [], kinds: ['inquiry'], blurb: 'Payment configuration and sponsor inquiries.' },
   { slug: 'advertising', label: 'Advertising', roles: [], kinds: ['ad'], blurb: 'Review every placement before it runs.' },
-  { slug: 'social', label: 'Social', roles: [], kinds: ['social'], blurb: 'Social posts and newsletter issues. Each is marked sent only when the platform or mail server confirms it.' },
+  { slug: 'social', label: 'Social', roles: ['editor'], kinds: ['social'], blurb: 'Social posts and newsletter issues. Each is marked sent only when the platform or mail server confirms it.' },
   { slug: 'system', label: 'Audit & jobs', roles: [], kinds: [], blurb: 'Who changed what, and background job health.' },
   { slug: 'settings', label: 'Settings', roles: ['__owner'], kinds: [], blurb: 'Brand, integrations and demonstration content.' },
 ];
@@ -114,13 +135,16 @@ export function Admin() {
   const params = useParams();
   const area = params.area ?? '';
   const { data: me, isLoading } = useMe();
+  const {data:site}=useSite();
   const [loc, nav] = useLocation();
   useEffect(() => { if (me && !me.authenticated) nav(`/account/login?returnTo=${encodeURIComponent(loc)}`, { replace: true }); }, [me, nav, loc]);
   if (isLoading || !me) return <Page><Skeleton /></Page>;
   if (!me.authenticated) return null;
   const staff = me.roles.some((r) => STAFF.includes(r));
   if (!staff) return <Page narrow><Empty title="Staff only" body="Your account does not have a role that can open the desk. If you think it should, ask an administrator." /></Page>;
-  const allowed = AREAS.filter((a) => canArea(me.roles, a));
+  const areaModules:Record<string,string>={issues:'issues',community:'community',organizing:'organizing',money:'support',advertising:'advertising',social:'distribution'};
+  const activeArea=(a:(typeof AREAS)[number])=>site?.modules?.[areaModules[a.slug]]!==false;
+  const allowed = AREAS.filter((a) => canArea(me.roles, a)&&activeArea(a));
   const cur = AREAS.find((a) => a.slug === area);
   return (
     <div className="mx-auto max-w-[1440px] px-4 md:px-8 py-8 grid lg:grid-cols-[220px_minmax(0,1fr)] gap-8">
@@ -128,7 +152,7 @@ export function Admin() {
         <p className="kicker mb-3">The desk</p>
         <nav aria-label="Admin areas" className="flex flex-wrap lg:flex-col lg:flex-nowrap gap-1 pb-2 max-w-full w-full">
           <Link href="/admin" className={`px-3 py-2 rounded-md text-sm whitespace-nowrap ${!area ? 'bg-ink text-paper' : 'hover:bg-muted'}`}>Overview</Link>
-          {AREAS.map((a) => canArea(me.roles, a) ? (
+          {AREAS.map((a) => canArea(me.roles, a)&&activeArea(a) ? (
             <Link key={a.slug} href={`/admin/${a.slug}`} aria-current={area === a.slug ? 'page' : undefined} className={`px-3 py-2 rounded-md text-sm whitespace-nowrap ${area === a.slug ? 'bg-ink text-paper' : 'hover:bg-muted'}`} data-testid={`link-admin-${a.slug}`}>{a.label}</Link>
           ) : null)}
         </nav>
@@ -136,10 +160,10 @@ export function Admin() {
       </aside>
       <section className="min-w-0">
         <MfaGate />
-        {!area ? <Overview areas={allowed} /> : !cur ? <Empty title="Unknown area" /> : !canArea(me.roles, cur) ? <Empty title="Not available to your role" body="The server enforces the same rule." /> : (
+        {!area ? <Overview areas={allowed} /> : !cur ? <Empty title="Unknown area" /> : !canArea(me.roles, cur) ? <Empty title="Not available to your role" body="The server enforces the same rule." /> : !activeArea(cur)?<Empty title="This module is switched off" body="Its records are retained. An owner can enable it again in Settings."/>:(
           <>
             <header className="mb-6"><h1 className="font-display text-4xl font-semibold">{cur.label}</h1><p className="text-muted-foreground mt-1">{cur.blurb}</p></header>
-            {cur.slug === 'people' ? <People /> : cur.slug === 'settings' ? <Settings /> : cur.slug === 'money' ? <Money /> : cur.slug === 'social' ? <div className="space-y-10"><AreaQueues kinds={cur.kinds} /><NewsletterManager /></div> : cur.slug === 'system' ? <div className="space-y-8"><ActionRows action="audit" field="events" title="Audit log" /><ActionRows action="jobs" field="jobs" title="Background jobs" rowActions={(row, reload) => <JobActions row={row} reload={reload} />} /></div> : cur.slug === 'advertising' ? <div className="space-y-8"><ActionRows action="ad-metrics" field="metrics" title="Ad performance" /><AreaQueues kinds={cur.kinds} /></div> : <AreaQueues kinds={cur.kinds} />}
+            {cur.slug === 'people' ? <People /> : cur.slug === 'settings' ? <><ModuleSettings/><Settings /></> : cur.slug === 'money' ? <Money /> : cur.slug === 'social' ? <div className="space-y-10"><AreaQueues kinds={cur.kinds} /><NewsletterManager /></div> : cur.slug === 'system' ? <div className="space-y-8"><OperationalHealth/><ActionRows action="audit" field="events" title="Audit log" /><ActionRows action="jobs" field="jobs" title="Background jobs" rowActions={(row, reload) => <JobActions row={row} reload={reload} />} /></div> : cur.slug === 'advertising' ? <div className="space-y-8"><ActionRows action="ad-metrics" field="metrics" title="Ad performance" /><AreaQueues kinds={cur.kinds} /></div> : <AreaQueues kinds={cur.kinds} />}
           </>
         )}
       </section>
@@ -152,14 +176,18 @@ function QueueCount({ kind, label, filter }: { kind: string; label: string; filt
   const p = { kind, view: 'admin',status:statuses[kind] };
   const q = useListRecords(p, { query: { queryKey: getListRecordsQueryKey(p), refetchInterval: 30_000 } });
   const n = q.data?.total;
+  const area=({article:'publishing',report:'community',appeal:'community',task:'organizing',ad:'advertising',social:'social'} as Record<string,string>)[kind];
+  const destination=`/admin/${area}?kind=${kind}&status=${encodeURIComponent(statuses[kind]||'')}`;
   return (
-    <div className="panel p-4">
-      <p className="meta">{label}</p>
+    <section className="panel p-4 min-w-0">
+      <Link href={destination} className="font-semibold underline">{label}</Link>
       <p className="font-display text-3xl mt-1">{q.isLoading ? <span className="skel inline-block h-7 w-10" /> : q.error ? '-' : n}</p>
-    </div>
+      {q.error?<p role="alert" className="text-sm">Queue unavailable. <button className="underline" onClick={()=>q.refetch()}>Retry</button></p>:<ul className="mt-3 text-sm space-y-2">{q.data?.items.slice(0,3).map(r=><li key={r.id} className="break-words"><Link className="underline" href={`${destination}&item=${r.id}`}>{r.title||r.body.slice(0,70)}</Link><span className="meta block">{r.status} · {ago(r.updatedAt)}</span></li>)}</ul>}
+    </section>
   );
 }
 function Overview({ areas }: { areas: typeof AREAS }) {
+  const {data:me}=useMe();
   const has = (s: string) => areas.some((a) => a.slug === s);
   return (
     <>
@@ -170,7 +198,7 @@ function Overview({ areas }: { areas: typeof AREAS }) {
         {has('community') && <QueueCount kind="appeal" label="Open appeals" filter={(r) => r.status === 'open'} />}
         {has('organizing') && <QueueCount kind="task" label="Published tasks" filter={(r) => r.status === 'published'} />}
         {has('advertising') && <QueueCount kind="ad" label="Ads pending review" filter={(r) => r.status === 'pending'} />}
-        {has('social') && <QueueCount kind="social" label="Social failures / setup" filter={(r) => ['failed', 'needs_setup', 'authorization_required', 'needs_review'].includes(r.status)} />}
+        {has('social')&&me?.roles.some(r=>['owner','administrator'].includes(r)) && <QueueCount kind="social" label="Social failures / setup" filter={(r) => ['failed', 'needs_setup', 'authorization_required', 'needs_review'].includes(r.status)} />}
       </div>
       <div className="grid md:grid-cols-2 gap-3">
         {areas.map((a) => <Link key={a.slug} href={`/admin/${a.slug}`} className="panel p-5 hover:border-primary transition-colors"><p className="font-display text-xl">{a.label}</p><p className="text-sm text-muted-foreground">{a.blurb}</p></Link>)}
@@ -182,9 +210,11 @@ function Overview({ areas }: { areas: typeof AREAS }) {
 function AreaQueues({ kinds: all }: { kinds: string[] }) {
   const { data: me } = useMe();
   const manager = !!me?.roles.some((r) => r === 'owner' || r === 'administrator');
-  const kinds = useMemo(() => all.filter((x) => x !== 'achievement-rule' || manager), [all, manager]);
-  const [k, setK] = useState(kinds[0]);
-  useEffect(() => setK(kinds[0]), [kinds]);
+  const kinds = useMemo(() => all.filter((x) => !['achievement-rule','social'].includes(x) || manager), [all, manager]);
+  const [k, setK] = useState(()=>{const selected=new URLSearchParams(window.location.search).get('kind')||'';return kinds.includes(selected)?selected:kinds[0];});
+  useEffect(() => {if(!kinds.includes(k))setK(kinds[0]);}, [kinds,k]);
+  if(!kinds.length)return null;
+  const selected=kinds.includes(k)?k:kinds[0];
   return (
     <>
       {kinds.length > 1 && (
@@ -192,7 +222,7 @@ function AreaQueues({ kinds: all }: { kinds: string[] }) {
           {kinds.map((x) => <button key={x} aria-pressed={k === x} onClick={() => setK(x)} className={`px-4 py-2 text-sm -mb-px border-b-2 whitespace-nowrap ${k === x ? 'border-primary text-primary font-semibold' : 'border-transparent text-muted-foreground'}`}>{K[x].label}</button>)}
         </div>
       )}
-      <Queue key={k} cfg={K[k]} />
+      <Queue key={selected} cfg={K[selected]} />
     </>
   );
 }
@@ -206,21 +236,25 @@ function statusChip(s: string) {
 function Queue({ cfg }: { cfg: KindCfg }) {
   const [q, setQ] = useState('');
   const [term, setTerm] = useState('');
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(()=>{const s=new URLSearchParams(window.location.search).get('status')||'';return s.split(',').every(x=>cfg.statuses.includes(x))?s:'';});
   const [page, setPage] = useState(1);
   const [edit, setEdit] = useState<ContentRecord | 'new' | null>(null);
+  const opened=useRef(false);const savedScroll=useRef(0);const selectedRow=useRef('');
   const params = { kind: cfg.kind, view: 'admin', page,...(status?{status}:{}), ...(term ? { q: term } : {}) };
   const list = useListRecords(params, { query: { queryKey: getListRecordsQueryKey(params), refetchInterval: 20_000 } });
-  const items = (list.data?.items ?? []).filter((r) => !status || r.status === status);
+  const items = (list.data?.items ?? []).filter((r) => !status || status.split(',').includes(r.status));
+  const openEditor=(r:ContentRecord|'new')=>{savedScroll.current=window.scrollY;selectedRow.current=r==='new'?'':r.id;setEdit(r);};
+  const closeEditor=()=>{setEdit(null);requestAnimationFrame(()=>{window.scrollTo(0,savedScroll.current);if(selectedRow.current)document.querySelector<HTMLButtonElement>(`[data-testid="row-admin-${selectedRow.current}"] button`)?.focus({preventScroll:true});});};
+  useEffect(()=>{const id=new URLSearchParams(window.location.search).get('item');if(!opened.current&&id&&list.data){opened.current=true;const row=list.data.items.find(r=>r.id===id);if(row)openEditor(row);}},[list.data]);
   const creatable = !['comment', 'report', 'appeal', 'inquiry'].includes(cfg.kind);
   const immutable = ['report', 'appeal'].includes(cfg.kind);
   if (edit && immutable && edit !== 'new') return (
     <div className="rise">
-      <button className="btn btn-ghost btn-sm mb-4" onClick={() => setEdit(null)}><X size={14} />Close</button>
+      <button className="btn btn-ghost btn-sm mb-4" onClick={closeEditor}><X size={14} />Close</button>
       <div className="panel p-5 space-y-4"><h2 className="font-display text-2xl">{cfg.kind === 'report' ? 'Report' : 'Appeal'} <span className={statusChip(edit.status)}>{edit.status}</span></h2><ModContext r={edit} /><RowActions r={edit} cfg={cfg} onEdit={() => undefined} /></div>
     </div>
   );
-  if (edit) return <Editor cfg={cfg} record={edit === 'new' ? null : edit} onClose={() => setEdit(null)} />;
+  if (edit) return <Editor cfg={cfg} record={edit === 'new' ? null : edit} onClose={() => {closeEditor();list.refetch();}} />;
   return (
     <div>
       <div className="flex flex-wrap gap-2 mb-4 items-end">
@@ -232,9 +266,10 @@ function Queue({ cfg }: { cfg: KindCfg }) {
         <label className="sr-only" htmlFor="as">Status</label>
         <select id="as" className="input !w-auto" value={status} onChange={(e) => setStatus(e.target.value)} data-testid="select-admin-status">
           <option value="">All statuses</option>
+          {status.includes(',')&&<option value={status}>Needs attention ({status.replaceAll(',',', ')})</option>}
           {cfg.statuses.map((s) => <option key={s} value={s}>{s === 'authorization_required' ? 'authorization required (reconnect)' : s.replace(/_/g, ' ')}</option>)}
         </select>
-        {creatable && <button className="btn btn-ink" onClick={() => setEdit('new')} data-testid={`button-new-${cfg.kind}`}><Plus size={15} />New</button>}
+        {creatable && <button className="btn btn-ink" onClick={() => openEditor('new')} data-testid={`button-new-${cfg.kind}`}><Plus size={15} />New</button>}
       </div>
       {list.isLoading ? <Skeleton lines={6} /> : list.error ? <ErrorState error={list.error} onRetry={() => list.refetch()} /> : items.length === 0 ? <Empty title={`No ${cfg.label.toLowerCase()}`} body={status || term ? 'Nothing matches these filters.' : 'The queue is clear.'} /> : (
         <div className="panel overflow-x-auto relative">
@@ -247,7 +282,7 @@ function Queue({ cfg }: { cfg: KindCfg }) {
                   <td className="p-3"><span className={statusChip(r.status)}>{r.status}</span></td>
                   <td className="p-3 hidden md:table-cell">{r.authorName}</td>
                   <td className="p-3 hidden md:table-cell meta">{ago(r.updatedAt)}</td>
-                  <td className="p-3 text-right"><RowActions r={r} cfg={cfg} onEdit={() => setEdit(r)} /></td>
+                  <td className="p-3 text-right"><RowActions r={r} cfg={cfg} onEdit={() => openEditor(r)} /></td>
                 </tr>
               ))}
             </tbody>
@@ -391,7 +426,7 @@ function Editor({ cfg, record, onClose }: { cfg: KindCfg; record: ContentRecord 
       setErr(errMsg(e));
     }
   }
-  const setData = (k: string, v: unknown) => setD((x) => ({ ...x, [k]: v }));
+  const setData = (k: string, v: unknown) => setD((x) => ({ ...x, [k]: v,...(cfg.kind==='social'&&k==='platform'?{accountRef:undefined,destinationVersion:undefined}:{}) }));
   const busy = create.isPending || update.isPending;
 
   return (
@@ -413,7 +448,8 @@ function Editor({ cfg, record, onClose }: { cfg: KindCfg; record: ContentRecord 
           <h1 className="font-display text-4xl md:text-5xl font-semibold mt-2">{f.title || 'Untitled'}</h1>
           {str(d, 'excerpt') && <p className="font-serif text-xl text-muted-foreground mt-3">{str(d, 'excerpt')}</p>}
           {str(d, 'image') && <img src={str(d, 'image')} alt={str(d, 'imageAlt')} className="w-full mt-6 rounded-sm" />}
-          <div className="max-w-[680px] mt-8"><Body text={f.body || '(empty)'} dropcap /></div>
+          <div className="max-w-[680px] mt-8"><Body text={cfg.kind==='social'?(str(d,'caption')||'(empty caption)'):(f.body || '(empty)')} dropcap /></div>
+          {cfg.kind==='social'&&<p className="hint mt-5">Preview for {str(d,'platform')||'an unselected platform'}. This preview is not publication. Credentials, permissions and actual provider acceptance are required.</p>}
         </article>
       ) : (
         <fieldset disabled={isFrozen(cur)} className="grid xl:grid-cols-[1fr_340px] gap-8 min-w-0 border-0 p-0 m-0">
@@ -421,6 +457,7 @@ function Editor({ cfg, record, onClose }: { cfg: KindCfg; record: ContentRecord 
             <div className="field"><label className="label" htmlFor="e-title">{cfg.kind === 'social' ? 'Internal label' : 'Title'}</label><input id="e-title" className="input !text-xl font-display" maxLength={240} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} data-testid="input-editor-title" /></div>
             <div className="field"><label className="label" htmlFor="e-body">Body</label><textarea id="e-body" className="input font-serif !text-lg min-h-[22rem]" value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} data-testid="input-editor-body" /><p className="hint">Blank line between paragraphs. ## for subheads, &gt; for quotes, - for lists.</p></div>
             {cfg.fields.filter((x) => x.type === 'textarea' || x.type === 'list').map((x) => <FieldInput key={x.key} f={x} d={d} set={setData} />)}
+            {cfg.kind==='social'&&<SocialComposerDetails data={d} onChange={next=>setD(next)}/>}
           </div>
           <div className="space-y-5">
             <div className="field"><label className="label" htmlFor="e-status">Status</label><select id="e-status" className="input" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })} data-testid="select-editor-status">{(cfg.kind === 'social' ? (isFrozen(cur) ? [cur!.status] : ['draft', 'approved']) : cfg.statuses).map((s) => <option key={s}>{s}</option>)}</select></div>
@@ -431,6 +468,7 @@ function Editor({ cfg, record, onClose }: { cfg: KindCfg; record: ContentRecord 
             <button className="btn btn-ink w-full h-11" disabled={busy || locked || isFrozen(cur)} onClick={save} data-testid="button-editor-save">{busy ? 'Saving...' : cur ? 'Save changes' : 'Create'}</button>
             {locked && <p className="hint">Enable two-factor to save privileged changes.</p>}
             {cur && <p className="meta">Created {fmtDate(cur.createdAt, 'MMM d yyyy, h:mm a')} by {cur.authorName}</p>}
+            {cur?.kind==='event'&&<EventFollowup record={cur}/>}
           </div>
         </fieldset>
       )}
@@ -748,6 +786,7 @@ function JobActions({ row, reload }: { row: FlexibleData; reload: () => void }) 
   const { toast } = useToast();
   const [review, setReview] = useState(false);
   const [retry, setRetry] = useState(false);
+  const [finalize,setFinalize]=useState(false);
   const [checked, setChecked] = useState(false);
   const [err, setErr] = useState('');
   const id = String(row.id ?? '');
@@ -755,7 +794,8 @@ function JobActions({ row, reload }: { row: FlexibleData; reload: () => void }) 
   const locked = !mfaState(me).verified;
   const jobType = String(row.type ?? '');
   const isSocialJob = jobType === 'social';
-  const genericRetryable = ['mail', 'media-delete', 'newsletter-dispatch'].includes(jobType);
+  const genericRetryable = ['mail', 'media-delete', 'newsletter-dispatch','notification-digest'].includes(jobType);
+  const providerConfirmed=!!row.provider_id;
   if (!id) return null;
   const decide = async (decision: 'retry' | 'cancel') => {
     setErr('');
@@ -764,7 +804,8 @@ function JobActions({ row, reload }: { row: FlexibleData; reload: () => void }) 
   };
   return (
     <>
-      {status === 'needs_review' && <button className="btn btn-outline btn-sm" disabled={locked} onClick={() => { setChecked(false); setErr(''); setReview(true); }} data-testid={`button-review-job-${id}`}>Review</button>}
+      {status==='needs_review'&&providerConfirmed&&<button className="btn btn-outline btn-sm" disabled={locked||pending} onClick={()=>setFinalize(true)} data-testid={`button-finalize-job-${id}`}>Finalize confirmed result</button>}
+      {status === 'needs_review'&&!providerConfirmed && <button className="btn btn-outline btn-sm" disabled={locked} onClick={() => { setChecked(false); setErr(''); setReview(true); }} data-testid={`button-review-job-${id}`}>Review</button>}
       {isSocialJob && status === 'failed' && <Link href="/admin/social" className="btn btn-ghost btn-sm">Retry in Social</Link>}
       {genericRetryable && (status === 'failed' || (status === 'authorization_required' && jobType === 'mail')) && <button className="btn btn-outline btn-sm" disabled={locked} onClick={() => setRetry(true)} data-testid={`button-retry-job-${id}`}>Retry</button>}
       {status === 'authorization_required' && isSocialJob && <Link href="/admin/social" className="btn btn-ghost btn-sm">Reconnect, then retry in Social</Link>}
@@ -786,6 +827,7 @@ function JobActions({ row, reload }: { row: FlexibleData; reload: () => void }) 
           </div>
         </DialogContent>
       </Dialog>
+      <ConfirmDialog open={finalize} onOpenChange={setFinalize} title="Finalize stored provider result?" body="A positive provider identifier was already recorded. This only repairs local status and audit history; it will not send or publish again." confirmLabel="Finalize locally" onConfirm={async()=>{const r=await run('reconcile-job',id);if(!r.ok)throw new Error(r.message);toast({title:r.message});reload();}}/>
       <ConfirmDialog open={retry} onOpenChange={setRetry} title="Retry this failed job?" body={`The job failed${row.error ? `: ${String(row.error)}` : ''}. It will be attempted again.`} confirmLabel="Retry"
         onConfirm={async () => { const r = await run('retry-job', id); if (!r.ok) throw new Error(r.message); toast({ title: r.message || 'Retry queued' }); reload(); }} />
     </>

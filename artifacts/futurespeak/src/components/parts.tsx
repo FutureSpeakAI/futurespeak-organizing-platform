@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'wouter';
 import { useQueryClient } from '@tanstack/react-query';
 import { Bookmark, Bell, Flag, Share2, ThumbsUp, CornerDownRight, BadgeCheck, EyeOff, Download, Upload, Link2, Copy, Pencil, BellOff, Ban, Lock, Pin } from 'lucide-react';
@@ -12,7 +12,7 @@ import {
   getGetWorkspaceQueryKey,
   type ContentRecord,
 } from '@workspace/api-client-react';
-import { mfaState, useAct, useMe, errMsg, pending, ago, interacted, here, hasRole, str, downloadFile, useRestricted, copyText, errStatus, revealDestination } from '@/lib/fs';
+import { mfaState, useAct, useMe, errMsg, pending, ago, interacted, here, hasRole, str, downloadFile, useRestricted, copyText, errStatus, revealDestination, useModules } from '@/lib/fs';
 import { ToastAction } from '@/components/ui/toast';
 import { useToast } from '@/hooks/use-toast';
 import { Skeleton, ErrorState, Notice } from '@/components/shell';
@@ -177,7 +177,7 @@ function DiscussionModeration({ record }: { record: ContentRecord }) {
   useEffect(() => { if (open) { setLocked(curLocked); setPinned(curPinned); } }, [open, curLocked, curPinned]);
   const roles = (me as { roles?: string[] } | undefined)?.roles;
   if (!me?.authenticated || !hasRole(roles, 'moderator')) return null;
-  if (!['article', 'topic'].includes(record.kind) || !['published', 'locked'].includes(String(record.status))) return null;
+  if (!['article', 'topic', 'issue'].includes(record.kind) || !['published', 'locked'].includes(String(record.status))) return null;
   const verified = mfaState(me).verified;
   return (
     <>
@@ -185,7 +185,7 @@ function DiscussionModeration({ record }: { record: ContentRecord }) {
         {curLocked ? <Lock size={14} /> : <Pin size={14} />}Discussion{curLocked ? ' locked' : ''}{curPinned ? ' · pinned' : ''}
       </button>
       <ReasonDialog open={open} onOpenChange={setOpen} danger={false} title="Moderate this discussion" confirmLabel="Save discussion settings"
-        context={<p>Changes only the conversation thread. {record.kind === 'article' ? 'The article stays published as it is.' : ''}</p>}
+        context={<p>Changes only the conversation thread. {record.kind === 'article' ? 'The article stays published as it is.' : record.kind === 'issue' ? 'The issue explanation stays published as it is.' : ''}</p>}
         extra={<fieldset className="space-y-2 text-sm"><legend className="label">Thread settings</legend>
           <label className="flex gap-2 items-center"><input type="checkbox" checked={locked} onChange={(e) => setLocked(e.target.checked)} data-testid="checkbox-discussion-locked" />Locked: no new replies</label>
           <label className="flex gap-2 items-center"><input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} data-testid="checkbox-discussion-pinned" />Pinned to the top of community lists</label>
@@ -201,16 +201,122 @@ function DiscussionModeration({ record }: { record: ContentRecord }) {
   );
 }
 
+/* ---------------- Private server drafts ---------------- */
+type DraftState = 'idle' | 'saving' | 'saved' | 'error';
+/** Persists an unfinished draft to the member's account via save-draft/delete-draft actions with optimistic versioning. */
+export function useServerDraft(draftKey: string, opts: { recordId: string; kind: 'comment' | 'article'; title?: string; enabled: boolean }) {
+  const ws = useWorkspace(opts.enabled);
+  const act = usePerformAction();
+  const qc = useQueryClient();
+  const mutate = useRef(act.mutateAsync);
+  mutate.current = act.mutateAsync;
+  const row = (ws.data?.drafts ?? []).find((d) => d.key === draftKey);
+  const version = useRef<number | undefined>(undefined);
+  const seeded = useRef(false);
+  if (row && !seeded.current) { seeded.current = true; version.current = typeof row.version === 'number' ? row.version : undefined; }
+  const [state, setState] = useState<DraftState>('idle');
+  const [error, setError] = useState('');
+  const [savedAt, setSavedAt] = useState('');
+  const timer = useRef<number | undefined>(undefined);
+  const latest = useRef('');
+  const optsRef = useRef(opts);
+  optsRef.current = opts;
+  const inflight = useRef<Promise<void>>(Promise.resolve());
+  const frozen = useRef(false);
+  const doSave = useCallback(async (body: string) => {
+    if (frozen.current) return;
+    const o = optsRef.current;
+    if (!body.trim() && version.current === undefined) { setState('idle'); return; }
+    setState('saving'); setError('');
+    try {
+      const r = body.trim()
+        ? await mutate.current({ data: { action: 'save-draft', id: draftKey, value: { recordId: o.recordId, kind: o.kind, body, ...(o.title !== undefined ? { title: o.title } : {}), ...(version.current !== undefined ? { version: version.current } : {}) } } })
+        : await mutate.current({ data: { action: 'delete-draft', id: draftKey, value: { version: version.current } } });
+      if (!r.ok) throw new Error(r.message || 'The draft was not saved.');
+      const v = r.data?.version;
+      version.current = body.trim() ? (typeof v === 'number' ? v : version.current) : undefined;
+      setState(body.trim() ? 'saved' : 'idle'); setSavedAt(new Date().toISOString());
+      qc.invalidateQueries({ queryKey: getGetWorkspaceQueryKey() });
+    } catch (e) {
+      setState('error');
+      setError(errStatus(e) === 409 ? 'A newer version of this draft was saved in another window. Copy your text and reload.' : errMsg(e));
+    }
+  }, [draftKey, qc]);
+  /** Serialized: each write waits for the previous one so versions advance in order. */
+  const save = useCallback((body: string) => {
+    window.clearTimeout(timer.current);
+    const next = inflight.current.then(() => doSave(body));
+    inflight.current = next.catch(() => undefined);
+    return next;
+  }, [doSave]);
+  const schedule = useCallback((body: string) => {
+    if (!optsRef.current.enabled || frozen.current) return;
+    latest.current = body;
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => { save(latest.current); }, 1800);
+  }, [save]);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  /** Before posting: cancel pending autosave and wait for any write already on the wire, then block further writes. */
+  const freeze = useCallback(async () => {
+    window.clearTimeout(timer.current);
+    frozen.current = true;
+    await inflight.current;
+  }, []);
+  /** Posting failed: resume autosave of the text still in the box. */
+  const unfreeze = useCallback((body: string) => {
+    frozen.current = false;
+    if (body.trim()) schedule(body);
+  }, [schedule]);
+  /** After a successful post: delete the server draft at the version we know. Never throws. */
+  const discard = useCallback(async (): Promise<{ ok: boolean; conflict?: boolean; message?: string }> => {
+    window.clearTimeout(timer.current);
+    await inflight.current;
+    latest.current = '';
+    if (!optsRef.current.enabled || (!seeded.current && version.current === undefined)) { frozen.current = false; setState('idle'); return { ok: true }; }
+    try {
+      const r = await mutate.current({ data: { action: 'delete-draft', id: draftKey, value: { version: version.current } } });
+      if (!r.ok) return { ok: false, message: r.message || 'The saved draft could not be removed.' };
+      version.current = undefined; setState('idle');
+      return { ok: true };
+    } catch (e) {
+      const conflict = errStatus(e) === 409;
+      return { ok: false, conflict, message: conflict ? 'A newer draft of this reply was saved in another window, so it was kept. Find it under Unfinished drafts in your account.' : `The private draft copy could not be removed (${errMsg(e)}). You can delete it from your account.` };
+    } finally {
+      frozen.current = false;
+      qc.invalidateQueries({ queryKey: getGetWorkspaceQueryKey() });
+    }
+  }, [draftKey, qc]);
+  return { ready: !opts.enabled || !!ws.data, saved: typeof row?.body === 'string' ? row.body : '', state, error, savedAt, save: () => { save(latest.current); }, schedule, freeze, unfreeze, discard };
+}
+
+export function DraftStatus({ d }: { d: ReturnType<typeof useServerDraft> }) {
+  if (d.state === 'idle') return null;
+  return (
+    <span className="hint inline-flex gap-2 items-center" role={d.state === 'error' ? 'alert' : 'status'} data-testid="status-draft">
+      {d.state === 'saving' ? 'Saving draft...' : d.state === 'saved' ? `Draft saved privately ${d.savedAt ? ago(d.savedAt) : ''}` : <><span className="text-destructive">Draft not saved: {d.error}</span><button type="button" className="underline" onClick={d.save} data-testid="button-retry-draft">Retry</button></>}
+    </span>
+  );
+}
+
 /* ---------------- Discussion ---------------- */
 function Composer({ rootId, replyTo, onDone, autoFocus }: { rootId: string; replyTo?: string; onDone?: () => void; autoFocus?: boolean }) {
   const key = replyTo ? `${rootId}:${replyTo}` : rootId;
   const [text, setText] = useState(() => pending.get(key));
   const [err, setErr] = useState('');
+  const [cleanup, setCleanup] = useState('');
   const create = useCreateRecord();
   const qc = useQueryClient();
   const { data: me } = useMe();
   const { toast } = useToast();
-  const update = (v: string) => { setText(v); pending.set(key, v); };
+  const draft = useServerDraft(`comment:${key}`, { recordId: rootId, kind: 'comment', enabled: !!me?.authenticated });
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    if (restoredRef.current || !draft.ready) return;
+    restoredRef.current = true;
+    if (!text && draft.saved) { setText(draft.saved); pending.set(key, draft.saved); }
+    else if (text && text !== draft.saved) draft.schedule(text);
+  }, [draft.ready, draft.saved, draft, text, key]);
+  const update = (v: string) => { setText(v); pending.set(key, v); if (me?.authenticated) draft.schedule(v); };
   const { restricted } = useRestricted();
   if (restricted) return <Notice tone="warn">Posting is unavailable while your account is restricted. See <Link href="/account#notices" className="underline">your notices</Link> to appeal.</Notice>;
 
@@ -232,14 +338,18 @@ function Composer({ rootId, replyTo, onDone, autoFocus }: { rootId: string; repl
       e.preventDefault();
       if (!text.trim()) { setErr('Write something before posting.'); return; }
       setErr('');
+      setCleanup('');
+      await draft.freeze();
       try {
         await create.mutateAsync({ kind: 'comment', data: { title: '', body: text.trim(), status: 'published', parent: rootId, data: replyTo ? { replyTo } : {} } });
-        pending.set(key, '');
-        setText('');
-        await qc.invalidateQueries({ queryKey: getListRecordsQueryKey({ kind: 'comment', parent: rootId }) });
-        toast({ title: 'Posted' });
-        onDone?.();
-      } catch (x) { setErr(errMsg(x)); }
+      } catch (x) { setErr(errMsg(x)); draft.unfreeze(text); return; }
+      pending.set(key, '');
+      setText('');
+      toast({ title: 'Posted' });
+      qc.invalidateQueries({ queryKey: getListRecordsQueryKey({ kind: 'comment', parent: rootId }) });
+      const c = await draft.discard();
+      if (!c.ok) { setCleanup(c.message ?? 'The private draft copy could not be removed.'); if (!onDone) return; toast({ title: 'Draft copy kept', description: c.message }); }
+      onDone?.();
     }}>
       <label className="sr-only" htmlFor={`c-${key}`}>{replyTo ? 'Reply' : 'Add to the discussion'}</label>
       <textarea id={`c-${key}`} autoFocus={autoFocus} className="input" value={text} onChange={(e) => update(e.target.value)} placeholder={replyTo ? 'Reply with care...' : 'Add evidence, a question, or a counterpoint...'} aria-invalid={!!err} data-testid="input-comment" />
@@ -247,8 +357,11 @@ function Composer({ rootId, replyTo, onDone, autoFocus }: { rootId: string; repl
       <div className="flex gap-2 items-center">
         <button className="btn btn-ink" disabled={create.isPending} data-testid="button-post-comment">{create.isPending ? 'Posting...' : replyTo ? 'Post reply' : 'Post'}</button>
         {onDone && <button type="button" className="btn btn-ghost" onClick={onDone}>Cancel</button>}
-        <span className="hint ml-auto">Posting as {me.name}{me.emailVerified === false ? ' (email unverified)' : ''}</span>
+        {!cleanup && <DraftStatus d={draft} />}
+        <span className="hint ml-auto">Posting publicly as {me.name}{me.emailVerified === false ? ' (email unverified)' : ''}</span>
       </div>
+      {cleanup && <Notice tone="warn"><span data-testid="text-draft-cleanup">Your reply was posted. {cleanup}</span> <Link href="/account#drafts-h" className="underline">Review drafts</Link> <button type="button" className="underline ml-1" onClick={() => setCleanup('')}>Dismiss</button></Notice>}
+      <p className="hint">Your display name and text are visible to everyone. Unfinished drafts are saved privately to your account.</p>
     </form>
   );
 }
@@ -306,6 +419,11 @@ function Comment({ c, replies, rootId, rootKind, depth }: { c: ContentRecord; re
 }
 
 export function Discussion({ root }: { root: ContentRecord }) {
+  const { community } = useModules();
+  if (!community) return null;
+  return <DiscussionInner root={root} />;
+}
+function DiscussionInner({ root }: { root: ContentRecord }) {
   const [page, setPage] = useState(1);
   const params = { kind: 'comment', parent: root.id, ...(page > 1 ? { page } : {}) };
   const q = useListRecords(params, { query: { queryKey: getListRecordsQueryKey(params), refetchInterval: 20_000 } });
@@ -357,7 +475,8 @@ export function Discussion({ root }: { root: ContentRecord }) {
 
 /* ---------------- Ads ---------------- */
 export function AdSlot({ placement, topic }: { placement: string; topic?: string }) {
-  const q = useListRecords({ kind: 'ad' }, { query: { queryKey: getListRecordsQueryKey({ kind: 'ad' }), staleTime: 120_000 } });
+  const { advertising } = useModules();
+  const q = useListRecords({ kind: 'ad' }, { query: { queryKey: getListRecordsQueryKey({ kind: 'ad' }), staleTime: 120_000, enabled: advertising } });
   const act = usePerformAction();
   const seen = useRef(false);
   const ad = useMemo(() => {
@@ -370,11 +489,11 @@ export function AdSlot({ placement, topic }: { placement: string; topic?: string
   useEffect(() => {
     if (ad && !seen.current) { seen.current = true; mref.current({ data: { action: 'ad-impression', id: ad.id } }).catch(() => undefined); }
   }, [ad]);
-  if (!ad) return null;
+  if (!ad || !advertising) return null;
   const img = str(ad.data, 'image');
   return (
     <aside aria-label="Advertisement" className="panel p-4 bg-muted/40">
-      <p className="meta uppercase tracking-widest mb-2">Advertisement</p>
+      <p className="meta uppercase tracking-widest mb-2 flex justify-between gap-2"><span>Advertisement</span><span className="chip chip-sponsor">Paid placement</span></p>
       <a href={str(ad.data,'url')} target="_blank" rel="sponsored noopener noreferrer" className="block text-left w-full group" data-testid={`button-ad-${ad.id}`} onClick={() => {
         // Measurement must not block navigation or depend on popup permission.
         mref.current({ data: { action: 'ad-click', id: ad.id } }).catch(()=>undefined);
@@ -388,34 +507,63 @@ export function AdSlot({ placement, topic }: { placement: string; topic?: string
 }
 
 /* ---------------- Upload ---------------- */
+const CROP_PRESETS = [
+  { id: 'original', label: 'Original', ratio: 0 },
+  { id: 'wide', label: 'Wide 16:9', ratio: 16 / 9 },
+  { id: 'square', label: 'Square 1:1', ratio: 1 },
+  { id: 'portrait', label: 'Portrait 4:5', ratio: 4 / 5 },
+] as const;
+type CropPreset = typeof CROP_PRESETS[number]['id'];
+const CROP_MAX_BYTES = 5 * 1024 * 1024;
+const CROP_MAX_SOURCE_PX = 40_000_000;
+const CROP_MAX_EDGE = 4096;
+/** Only same-origin managed media (/api/media/{id}) may be cropped; never fetch arbitrary URLs. */
+export function managedMediaPath(v: string): string | null {
+  if (!v) return null;
+  try {
+    const u = new URL(v, window.location.origin);
+    if (u.origin !== window.location.origin) return null;
+    return /^\/api\/media\/[A-Za-z0-9._-]+$/.test(u.pathname) ? u.pathname : null;
+  } catch { return null; }
+}
+function cropRect(w: number, h: number, ratio: number, fx: number, fy: number) {
+  if (!ratio) return { sx: 0, sy: 0, sw: w, sh: h };
+  let sw = w, sh = Math.round(w / ratio);
+  if (sh > h) { sh = h; sw = Math.round(h * ratio); }
+  const sx = Math.round(Math.min(Math.max(fx / 100 * w - sw / 2, 0), w - sw));
+  const sy = Math.round(Math.min(Math.max(fy / 100 * h - sh / 2, 0), h - sh));
+  return { sx, sy, sw, sh };
+}
+
 export function ImageField({ label, value, alt, onChange, onAlt, id }: { label: string; value: string; alt?: string; onChange: (url: string) => void; onAlt?: (a: string) => void; id: string }) {
   const act = usePerformAction();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  async function put(body: Blob, name: string, type: string): Promise<string> {
+    const r = await act.mutateAsync({ data: { action: 'upload-url', value: { name, size: body.size, contentType: type, alt: alt ?? '' } } });
+    const uploadURL = str(r.data, 'uploadURL');
+    const objectPath = str(r.data, 'objectPath');
+    if (!r.ok || !uploadURL) throw new Error(r.message || 'File storage is not configured on this installation.');
+    const res = await fetch(uploadURL, { method: 'PUT', body, headers: { 'Content-Type': type } });
+    if (!res.ok) throw new Error(`Upload failed (${res.status}).`);
+    const c = await act.mutateAsync({ data: { action: 'confirm-upload', value: { objectPath, alt: alt ?? '' } } });
+    if (!c.url) throw new Error(c.message || 'Upload could not be confirmed.');
+    return c.url;
+  }
   async function upload(f: File) {
     setErr('');
     if (!f.type.startsWith('image/')) { setErr('Choose an image file.'); return; }
     if (f.size > 8 * 1024 * 1024) { setErr('Images must be under 8 MB.'); return; }
     setBusy(true);
-    try {
-      const r = await act.mutateAsync({ data: { action: 'upload-url', value: { name: f.name, size: f.size, contentType: f.type, alt: alt ?? '' } } });
-      const uploadURL = str(r.data, 'uploadURL');
-      const objectPath = str(r.data, 'objectPath');
-      if (!r.ok || !uploadURL) throw new Error(r.message || 'File storage is not configured on this installation.');
-      const put = await fetch(uploadURL, { method: 'PUT', body: f, headers: { 'Content-Type': f.type } });
-      if (!put.ok) throw new Error(`Upload failed (${put.status}).`);
-      const c = await act.mutateAsync({ data: { action: 'confirm-upload', value: { objectPath, alt: alt ?? '' } } });
-      if (!c.url) throw new Error(c.message || 'Upload could not be confirmed.');
-      onChange(c.url);
-    } catch (e) { setErr(errMsg(e)); }
+    try { onChange(await put(f, f.name, f.type)); } catch (e) { setErr(errMsg(e)); }
     finally { setBusy(false); }
   }
   return (
     <div className="field">
       <label className="label" htmlFor={id}>{label}</label>
       <div className="flex gap-3 items-start">
-        {value ? <img src={value} alt={alt || ''} className="h-20 w-28 object-cover rounded border" /> : <div className="h-20 w-28 rounded border border-dashed grid place-items-center hint">None</div>}
-        <div className="flex-1 space-y-2">
+        {value ? <img src={value} alt={alt || ''} className="h-20 w-28 object-cover rounded border shrink-0" /> : <div className="h-20 w-28 rounded border border-dashed grid place-items-center hint shrink-0">None</div>}
+        <div className="flex-1 min-w-0 space-y-2">
           <input className="input" id={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder="Image URL or upload" aria-invalid={!!err} aria-describedby={err ? `${id}-e` : undefined} data-testid={`input-${id}`} />
           <label className="btn btn-outline btn-sm cursor-pointer">
             <Upload size={14} />{busy ? 'Uploading...' : 'Upload file'}
@@ -430,6 +578,135 @@ export function ImageField({ label, value, alt, onChange, onAlt, id }: { label: 
         </>
       )}
       {err && <p id={`${id}-e`} className="err" role="alert">{err}</p>}
+      {value && <CropTool id={id} value={value} alt={alt} requireAlt={!!onAlt} onChange={onChange} put={put} />}
+    </div>
+  );
+}
+
+function CropTool({ id, value, alt, requireAlt, onChange, put }: { id: string; value: string; alt?: string; requireAlt: boolean; onChange: (url: string) => void; put: (b: Blob, name: string, type: string) => Promise<string> }) {
+  const managed = managedMediaPath(value);
+  const [open, setOpen] = useState(false);
+  const [preset, setPreset] = useState<CropPreset>('original');
+  const [fx, setFx] = useState(50);
+  const [fy, setFy] = useState(50);
+  const [bmp, setBmp] = useState<ImageBitmap | null>(null);
+  const [loadErr, setLoadErr] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+  const [undo, setUndo] = useState<{ from: string; to: string } | null>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const srcType = useRef('image/jpeg');
+  // Load actual pixels of the managed image (same-origin, with session credentials).
+  useEffect(() => {
+    if (!open || !managed) return;
+    let gone = false;
+    setBmp(null); setLoadErr(''); setLoading(true);
+    (async () => {
+      try {
+        const res = await fetch(managed, { credentials: 'same-origin' });
+        if (!res.ok) throw new Error(`The image could not be read (${res.status}).`);
+        const blob = await res.blob();
+        if (!blob.type.startsWith('image/') || blob.type === 'image/svg+xml') throw new Error('Only raster images (JPEG, PNG, WebP, GIF) can be cropped.');
+        srcType.current = blob.type;
+        const b = await createImageBitmap(blob);
+        if (b.width * b.height > CROP_MAX_SOURCE_PX) { b.close(); throw new Error('This image is too large to crop in the browser (over 40 megapixels).'); }
+        if (gone) b.close(); else setBmp(b);
+      } catch (e) { if (!gone) setLoadErr(errMsg(e)); }
+      finally { if (!gone) setLoading(false); }
+    })();
+    return () => { gone = true; };
+  }, [open, managed]);
+  useEffect(() => () => { bmp?.close(); }, [bmp]);
+  const ratio = CROP_PRESETS.find((p) => p.id === preset)!.ratio;
+  const rect = bmp ? cropRect(bmp.width, bmp.height, ratio, fx, fy) : null;
+  const scale = rect ? Math.min(1, CROP_MAX_EDGE / Math.max(rect.sw, rect.sh)) : 1;
+  const outW = rect ? Math.max(1, Math.round(rect.sw * scale)) : 0;
+  const outH = rect ? Math.max(1, Math.round(rect.sh * scale)) : 0;
+  // Preview draws the exact same source rectangle that will be saved.
+  useEffect(() => {
+    const c = canvas.current;
+    if (!c || !bmp || !rect) return;
+    const pw = 320, ph = Math.round(320 * rect.sh / rect.sw);
+    c.width = pw; c.height = ph;
+    c.getContext('2d')?.drawImage(bmp, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, pw, ph);
+  }, [bmp, rect?.sx, rect?.sy, rect?.sw, rect?.sh]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!managed) {
+    return (
+      <p className="hint mt-1" data-testid={`text-crop-unavailable-${id}`}>
+        Cropping is only available for images uploaded here. This is an external link, so its pixels cannot be read safely. Upload the file to create cropped copies.
+      </p>
+    );
+  }
+  const altMissing = requireAlt && !(alt ?? '').trim();
+  async function create() {
+    if (!bmp || !rect) return;
+    if (altMissing) { setErr('Add alt text before creating a cropped copy.'); return; }
+    if (preset === 'original') { setErr('Choose a crop shape first. Original is the uncropped image.'); return; }
+    setErr(''); setSaving(true);
+    try {
+      const out = document.createElement('canvas');
+      out.width = outW; out.height = outH;
+      const ctx = out.getContext('2d');
+      if (!ctx) throw new Error('Your browser could not prepare the image.');
+      ctx.drawImage(bmp, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, outW, outH);
+      const type = srcType.current === 'image/png' ? 'image/png' : srcType.current === 'image/webp' ? 'image/webp' : 'image/jpeg';
+      let blob: Blob | null = null;
+      for (const q of [0.9, 0.8, 0.7, 0.6]) {
+        blob = await new Promise<Blob | null>((r) => out.toBlob(r, type, q));
+        if (blob && blob.size <= CROP_MAX_BYTES) break;
+      }
+      if (!blob) throw new Error('The cropped image could not be encoded.');
+      if (blob.size > CROP_MAX_BYTES) throw new Error('The cropped copy is still over 5 MB. Try a smaller crop or upload a smaller original.');
+      const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg';
+      const url = await put(blob, `crop-${preset}-${outW}x${outH}.${ext}`, blob.type);
+      setUndo({ from: value, to: url });
+      onChange(url);
+      setOpen(false);
+    } catch (e) { setErr(`${errMsg(e)} The current image was not changed.`); }
+    finally { setSaving(false); }
+  }
+  return (
+    <div className="mt-2 space-y-2">
+      <div className="flex flex-wrap gap-2 items-center">
+        <button type="button" className="btn btn-ghost btn-sm" aria-expanded={open} aria-controls={`${id}-crop`} onClick={() => setOpen(!open)} data-testid={`button-crop-${id}`}>{open ? 'Close crop' : 'Crop a copy'}</button>
+        {undo && undo.to === value && (
+          <span className="hint inline-flex flex-wrap gap-2 items-center" role="status">
+            Using a new cropped copy. The original file is unchanged.
+            <button type="button" className="underline" onClick={() => { onChange(undo.from); setUndo(null); }} data-testid={`button-crop-undo-${id}`}>Undo</button>
+          </span>
+        )}
+      </div>
+      {open && (
+        <fieldset id={`${id}-crop`} className="panel p-3 space-y-3 min-w-0">
+          <legend className="label px-1">Cropped copy</legend>
+          {loading ? <Skeleton lines={3} /> : loadErr ? <p className="err" role="alert">{loadErr}</p> : bmp && rect && (
+            <>
+              <div role="radiogroup" aria-label="Crop shape" className="flex flex-wrap gap-2">
+                {CROP_PRESETS.map((p) => (
+                  <button key={p.id} type="button" role="radio" aria-checked={preset === p.id} className={`btn btn-outline btn-sm ${preset === p.id ? 'btn-on' : ''}`} onClick={() => setPreset(p.id)} data-testid={`button-crop-preset-${p.id}-${id}`}>{p.label}</button>
+                ))}
+              </div>
+              {preset !== 'original' && (
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <label className="text-sm block" htmlFor={`${id}-fx`}>Focus left to right: {fx}%
+                    <input id={`${id}-fx`} type="range" min={0} max={100} step={1} value={fx} onChange={(e) => setFx(Number(e.target.value))} className="w-full" aria-valuetext={`${fx}% from left`} data-testid={`input-crop-x-${id}`} />
+                  </label>
+                  <label className="text-sm block" htmlFor={`${id}-fy`}>Focus top to bottom: {fy}%
+                    <input id={`${id}-fy`} type="range" min={0} max={100} step={1} value={fy} onChange={(e) => setFy(Number(e.target.value))} className="w-full" aria-valuetext={`${fy}% from top`} data-testid={`input-crop-y-${id}`} />
+                  </label>
+                </div>
+              )}
+              <canvas ref={canvas} className="block max-w-full h-auto rounded border" style={{ width: 320 }} role="img" aria-label={`Preview of the ${outW} by ${outH} pixel copy`} />
+              <p className="hint">Preview of the exact pixels that will be saved: {outW} x {outH} px from a {bmp.width} x {bmp.height} px original. Creating a copy uploads a new file; the original is never altered.</p>
+              {altMissing && <p className="hint text-destructive">Alt text is required before a cropped copy can be used.</p>}
+              {err && <p className="err" role="alert">{err}</p>}
+              <button type="button" className="btn btn-ink btn-sm" disabled={saving || preset === 'original' || altMissing} onClick={create} data-testid={`button-crop-create-${id}`}>{saving ? 'Saving copy...' : 'Create cropped copy'}</button>
+            </>
+          )}
+        </fieldset>
+      )}
     </div>
   );
 }

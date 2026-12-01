@@ -2,6 +2,7 @@ import type {PoolClient} from "pg";
 import type {Actor} from "./auth";
 import {query,assert} from "./database";
 import {origin,privateConfig} from "./config";
+import {moduleEnabled} from "./modules";
 type Visibility=(who:Actor|null,row:any)=>boolean;
 export function referencedMedia(value:unknown){
   const text=JSON.stringify(value)||"";const ids=new Set<string>();
@@ -19,9 +20,9 @@ export async function mediaAccessible(who:Actor|null,id:string,canRead:Visibilit
   if(brand||urls.includes(privateConfig().logo))return true;
   const [avatar]=await query("SELECT user_id FROM membership WHERE user_id=$1 AND profile->>'publicAvatar'='true' AND profile->>'avatar'=ANY($2::text[])",[image.owner_id,urls],client);
   if(avatar)return true;
-  const records=await query(`SELECT c.*,r.is_current AS media_current,p.kind AS parent_kind,p.status AS parent_status,p.author_id AS parent_author_id
+  const records=await query(`SELECT c.*,r.is_current AS media_current,p.kind AS parent_kind,p.status AS parent_status,p.author_id AS parent_author_id,p.data AS parent_data,(SELECT data->'modules' FROM installation WHERE id=1) AS installation_modules
     FROM media_references r JOIN content c ON c.id=r.record_id LEFT JOIN content p ON p.id=c.parent WHERE r.media_id=$1`,[id],client);
-  return records.some(row=>row.media_current?(canRead(who,row)||row.kind==="social"&&["publishing","published"].includes(row.status)):!!who&&canRead(who,{...row,status:"draft"}));
+  return records.some(row=>row.media_current?(canRead(who,row)||row.kind==="social"&&moduleEnabled(row.kind,row.installation_modules)&&["publishing","published"].includes(row.status)):!!who&&canRead(who,{...row,status:"draft"}));
 }
 export async function queueMediaDeletion(key:string,recordId:string,client?:PoolClient,delaySeconds=0){
   assert(/^(uploads|validated)\/[a-f0-9-]{36}$/.test(key),400,"Invalid stored image key.");

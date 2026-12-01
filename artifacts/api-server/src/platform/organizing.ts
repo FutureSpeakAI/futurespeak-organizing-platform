@@ -6,9 +6,10 @@ import {lockOrganizingParents} from "./organizing-locks";
 
 export async function organizing(who: Actor | null, action: string, id: string, value: any) {
   requireActor(who);
-  assert(who.status==="active"||action==="cancel-rsvp",403,"This account is restricted. Contact moderation or submit an appeal.");
+  assert(who.status==="active"||["cancel-rsvp","release-task"].includes(action),403,"This account is restricted. Contact moderation or submit an appeal.");
   const row=await record(id);
-  assert(["event","task"].includes(row.kind) && readable(who,row),404,"This commitment was not found.");
+  const ownCancellation=["cancel-rsvp","release-task"].includes(action)&&(await query("SELECT 1 FROM commitments WHERE user_id=$1 AND record_id=$2",[who.id,id])).length>0;
+  assert(["event","task"].includes(row.kind) && (ownCancellation||readable(who,row)),404,"This commitment was not found.");
   if(["roster","attendance","confirm-task","assign-task"].includes(action)) {
     privileged(who,"owner","administrator","organizer"); assert(scoped(who,row),403,"You are not an organizer for this record.");
     if(action==="roster") {

@@ -41,3 +41,5 @@ Run `pnpm run typecheck` and the API tests against an isolated test installation
 The browser gauntlet is a separate script with real account journeys, viewport screenshots and automated accessibility checks. Review the local verification report for what was actually executed. Passing automation is not a WCAG conformance or security certification.
 
 See `docs/OPERATIONS.md`, `docs/INTEGRATIONS.md`, `docs/DATA.md`, `docs/SCREEN-INVENTORY.md`, `docs/VERIFICATION.md`, `docs/ROADMAP.md`, `SECURITY.md`, `CONTRIBUTING.md`, `GOVERNANCE.md`, `CODE_OF_CONDUCT.md`, and `docs/STATUS.md`.
+
+For this release, also read the [connected publication guide](docs/CONNECTED-JOURNEYS.md), [private backup/export and isolated restore procedure](docs/OPERATOR-BUNDLES.md), [release notes](docs/RELEASE-NOTES.md), and [later human-pilot scripts](docs/HUMAN-PILOT.md). Module switches are installation database settings; the private brand file does not override them.

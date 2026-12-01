@@ -11,6 +11,9 @@ import type { IntegrationStatus } from './integrationStatus';
 
 export interface Workspace {
   saved: ContentRecord[];
+  followed?: ContentRecord[];
+  drafts?: FlexibleData[];
+  unreadCount?: number;
   commitments: FlexibleData[];
   achievements: FlexibleData[];
   preferences: FlexibleData;

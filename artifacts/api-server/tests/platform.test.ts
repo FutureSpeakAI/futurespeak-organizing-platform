@@ -642,7 +642,8 @@ test("48 all six real adapters accept the immutable snapshot contract using inje
   try{
     for(const platform of ["Bluesky","Mastodon","Facebook","Instagram","LinkedIn","X"]){
       const schedule=new Date(Date.now()+10800000).toISOString();
-      const social=await create("social",{title:`Demonstration adapter contract ${platform} ${run}`,body:"Demonstration adapter contract only.",status:"approved",data:{platform,caption:"Demonstration adapter contract only.",image:"https://images.example.invalid/demonstration.png",scheduleAt:schedule}},owner);
+      const {providerFingerprint}=await import("../src/platform/operations");
+      const social=await create("social",{title:`Demonstration adapter contract ${platform} ${run}`,body:`Demonstration ${platform} adapter contract only.`,status:"approved",data:{platform,caption:"Demonstration adapter contract only.",...(platform==="Instagram"?{image:"https://images.example.invalid/demonstration.png",imageAlt:"Fictional adapter fixture image"}:{}),accountRef:"configured-default",destinationVersion:providerFingerprint(platform),scheduleAt:schedule}},owner);
       try{
         assert.equal((await queueSocial(who,social.id)).ok,true);
         const job=(await query("SELECT * FROM jobs WHERE type='social' AND record_id=$1",[social.id]))[0];
@@ -655,6 +656,7 @@ test("48 all six real adapters accept the immutable snapshot contract using inje
         }) as typeof fetch;
         assert.ok(await publishSocial(job.payload.approvedRecord,job.id,fake));
         assert.equal(calls.length,platform==="Instagram"?2:1);
+        if(platform!=="Instagram")await assert.rejects(()=>publishSocial({...job.payload.approvedRecord,data:{...job.payload.approvedRecord.data,image:"https://images.example.invalid/unsupported.png"}},job.id,fake),/text only/);
         if(platform==="Bluesky")assert.equal(calls[0].body.record.createdAt,schedule);
         const unauthorized=(async()=>new Response("{}",{status:401,headers:{"Content-Type":"application/json"}})) as typeof fetch;
         await assert.rejects(()=>publishSocial(job.payload.approvedRecord,job.id,unauthorized),(error:any)=>error instanceof ProviderError&&error.status===401&&!error.ambiguous&&!error.retryable);

@@ -15,7 +15,8 @@ import {
 import { Page, PageHead, Skeleton, ErrorState, Empty, Notice, Pager, SignInPrompt, Body } from '@/components/shell';
 import { Discussion, RecordActions, AdSlot, OwnEdit } from '@/components/parts';
 import { useWorkspace } from '@/components/parts';
-import { useRestricted, useAct, useMe, useSite, errMsg, errStatus, str, arr, num, fmtDate, ago, readMins, recordHref, interacted, qp, downloadFile, FALLBACK_NAME } from '@/lib/fs';
+import { RelatedIssue, IssueStrip } from '@/components/issues';
+import { useModules, contentType, useRestricted, useAct, useMe, useSite, errMsg, errStatus, str, arr, num, fmtDate, ago, readMins, recordHref, interacted, qp, downloadFile, FALLBACK_NAME } from '@/lib/fs';
 import { useToast } from '@/hooks/use-toast';
 
 function useList(params: ListRecordsParams, poll?: number) {
@@ -33,6 +34,10 @@ function RecordError({ error, what, retry }: { error: unknown; what: string; ret
   return <Page narrow><ErrorState error={error} onRetry={retry} /></Page>;
 }
 
+function ModuleOff({ title }: { title: string }) {
+  return <Page narrow><Empty title={title} body="This installation has switched this section off. Anything you already signed up for is still listed in your account."><div className="flex flex-wrap gap-2 justify-center"><Link href="/" className="btn btn-outline">Front page</Link><Link href="/account" className="btn btn-ghost">Your account</Link></div></Empty></Page>;
+}
+
 /* ------------------------------- HOME ------------------------------- */
 function StoryMeta({ a }: { a: ContentRecord }) {
   return (
@@ -45,14 +50,15 @@ function StoryMeta({ a }: { a: ContentRecord }) {
   );
 }
 function ContentType({ a }: { a: ContentRecord }) {
-  const t = str(a.data, 'contentType') || 'editorial';
-  return <span className={`chip ${t === 'opinion' ? 'chip-warn' : t === 'member' ? 'chip-accent' : ''}`}>{t === 'member' ? 'Member post' : t}</span>;
+  const t = contentType(a.data);
+  return <span className={`chip ${t.tone}`} data-testid={`chip-type-${a.id}`}>{t.label}</span>;
 }
 
 export function Home() {
   const { data: site } = useSite();
+  const mods = useModules();
   const arts = useList({ kind: 'article' }, 60_000);
-  const topics = useList({ kind: 'topic', view: 'active' }, 30_000);
+  const topics = useListRecords({ kind: 'topic', view: 'active' }, { query: { queryKey: getListRecordsQueryKey({ kind: 'topic', view: 'active' }), refetchInterval: 30_000, enabled: mods.community } });
   const events = useList({ kind: 'event' });
   const inits = useList({ kind: 'initiative' });
   const items = arts.data?.items ?? [];
@@ -92,7 +98,7 @@ export function Home() {
                     </div>
                   )}
                   <div className="flex gap-2 items-center mb-3"><span className="kicker">{lead.category || 'Lead'}</span><ContentType a={lead} /></div>
-                  <h1 className="font-display text-4xl md:text-[3.6rem] leading-[1.02] font-semibold"><span className="link-u">{lead.title}</span></h1>
+                  <h1 className="lead-head font-display font-semibold"><span className="link-u">{lead.title}</span></h1>
                   <p className="mt-4 font-serif text-xl md:text-2xl text-foreground/80 leading-snug max-w-2xl">{str(lead.data, 'excerpt') || lead.body.slice(0, 220)}</p>
                 </Link>
                 <div className="mt-5"><StoryMeta a={lead} /></div>
@@ -115,6 +121,7 @@ export function Home() {
             </div>
           )}
 
+        <IssueStrip />
         {rest.length > 0 && (
           <section className="mt-16" aria-labelledby="more-h">
             <div className="rule pt-3 flex justify-between items-baseline mb-6">
@@ -138,8 +145,8 @@ export function Home() {
           </section>
         )}
 
-        <section className="mt-16 grid lg:grid-cols-[1.3fr_1fr] gap-12" aria-label="Community and organizing">
-          <div>
+        {(mods.community || mods.organizing) && <section className={`mt-16 grid gap-12 ${mods.community && mods.organizing ? 'lg:grid-cols-[1.3fr_1fr]' : ''}`} aria-label="Community and organizing">
+          {mods.community && <div>
             <div className="rule pt-3 flex justify-between items-baseline mb-4">
               <h2 className="kicker !text-foreground">Being argued about now</h2>
               <Link href="/community" className="text-sm font-medium hover:text-primary inline-flex gap-1 items-center">Community <ArrowRight size={14} /></Link>
@@ -158,8 +165,8 @@ export function Home() {
                   ))}
                 </ol>
               )}
-          </div>
-          <div className="band rounded-md p-6 md:p-8 self-start">
+          </div>}
+          {mods.organizing && <div className="band rounded-md p-6 md:p-8 self-start">
             <p className="kicker mb-2">Organize</p>
             <h2 className="font-display text-3xl mb-5">Turn reading into turnout.</h2>
             {events.isLoading ? <div className="skel h-24 opacity-30" /> : upcoming.length === 0 ? <p className="text-paper/70 font-serif">No upcoming events on the calendar.</p> : (
@@ -183,9 +190,9 @@ export function Home() {
               {inits.data && inits.data.items.length === 0 && <p className="text-paper/60 text-sm">None published yet.</p>}
               <Link href="/events" className="btn btn-primary btn-sm mt-4">Full calendar</Link>
             </div>
-          </div>
-        </section>
-        <Newsletter />
+          </div>}
+        </section>}
+        {mods.distribution && <Newsletter />}
       </Page>
     </>
   );
@@ -264,7 +271,7 @@ export function NewsList() {
 export function Article() {
   const { id = '' } = useParams();
   const q = useRec('article', id);
-  if (q.isLoading) return <Page narrow><Skeleton lines={12} /></Page>;
+  if (q.isLoading) return <Page narrow><div className="min-h-screen" aria-label="Loading story" role="status"><Skeleton lines={12} /></div></Page>;
   if (q.error || !q.data) return <RecordError error={q.error} what="Story" retry={() => q.refetch()} />;
   const a = q.data;
   const tags = arr(a.data, 'tags');
@@ -278,15 +285,16 @@ export function Article() {
         {str(a.data, 'excerpt') && <p className="mt-5 font-serif text-xl md:text-2xl text-foreground/75 leading-snug">{str(a.data, 'excerpt')}</p>}
         <div className="mt-6 rule pt-4 flex flex-wrap justify-between gap-4 items-center">
           <div>
-            <p className="font-medium">By {a.authorId ? <Link href={`/people/${a.authorId}`} className="hover:text-primary">{str(a.data, 'byline') || a.authorName}</Link> : str(a.data, 'byline') || a.authorName}</p>
-            <p className="meta mt-1">Published {fmtDate(a.createdAt, 'MMMM d, yyyy')}{a.updatedAt !== a.createdAt && ` · Updated ${fmtDate(a.updatedAt, 'MMM d')}`} · {readMins(a.body)} min read</p>
+            <p className="font-medium font-serif text-lg">By {a.authorId ? <Link href={`/people/${a.authorId}`} className="hover:text-primary">{str(a.data, 'byline') || a.authorName}</Link> : str(a.data, 'byline') || a.authorName}</p>
+            <p className="meta mt-1"><time dateTime={a.createdAt}>Published {fmtDate(a.createdAt, 'MMMM d, yyyy')}</time>{a.updatedAt !== a.createdAt && ` · Updated ${fmtDate(a.updatedAt, 'MMM d')}`} · {readMins(a.body)} min read</p>
           </div>
           <RecordActions record={a} />
         </div>
+        <RelatedIssue record={a} className="mt-5" />
       </header>
       {str(a.data, 'image') && (
         <figure className="mx-auto max-w-[1100px] px-4 md:px-8 mt-8">
-          <img src={str(a.data, 'image')} alt={str(a.data, 'imageAlt')} className="w-full max-h-[620px] object-cover rounded-sm" />
+          <img src={str(a.data, 'image')} alt={str(a.data, 'imageAlt')} width={1100} height={619} className="w-full aspect-video max-h-[620px] object-contain bg-muted/30 rounded-sm" />
           {str(a.data, 'imageAlt') && <figcaption className="meta mt-2">{str(a.data, 'imageAlt')}</figcaption>}
         </figure>
       )}
@@ -313,6 +321,11 @@ export function Article() {
 const VIEWS = [['latest', 'Latest'], ['unanswered', 'Unanswered'], ['active', 'Active'], ['categories', 'Categories']] as const;
 
 export function CommunityList() {
+  const mods = useModules();
+  if (!mods.community) return <ModuleOff title="The community is not open here" />;
+  return <CommunityListInner />;
+}
+function CommunityListInner() {
   const [view, setView] = useState<string>('latest');
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
@@ -456,6 +469,7 @@ export function Topic() {
         <p className="meta mt-3">Started by {t.authorId ? <Link href={`/people/${t.authorId}`} className="hover:text-primary">{t.authorName}</Link> : t.authorName} · {ago(t.createdAt)}{t.version > 1 && ' · edited'}{t.demonstration && ' · demonstration content'}</p>
         <div className="mt-6 panel p-6"><Body text={t.body} /></div>
       </>}
+      <RelatedIssue record={t} className="mt-6" />
       <div className="mt-4 mb-12 flex flex-wrap gap-2 items-center"><RecordActions record={t} />{mine && !restricted && !editing && t.status !== 'locked' && <button className="btn btn-outline btn-sm" onClick={() => setEditing(true)} data-testid="button-edit-topic">Edit topic</button>}</div>
       <Discussion root={t} />
     </Page>
@@ -464,6 +478,11 @@ export function Topic() {
 
 /* ------------------------------- INITIATIVES ------------------------------- */
 export function Initiatives() {
+  const mods = useModules();
+  if (!mods.organizing) return <ModuleOff title="Organizing is not enabled here" />;
+  return <InitiativesInner />;
+}
+function InitiativesInner() {
   const [page, setPage] = useState(1);
   const q = useList({ kind: 'initiative', page }, 60_000);
   return (
@@ -538,7 +557,7 @@ export function Initiative() {
   const q = useRec('initiative', id);
   const tasks = useList({ kind: 'task' }, 30_000);
   const events = useList({ kind: 'event' });
-  if (q.isLoading) return <Page narrow><Skeleton lines={8} /></Page>;
+  if (q.isLoading) return <Page className="min-h-[85vh]"><Skeleton lines={8} /></Page>;
   if (q.error || !q.data) return <RecordError error={q.error} what="Initiative" retry={() => q.refetch()} />;
   const i = q.data;
   const related = (events.data?.items ?? []).filter((e) => str(e.data, 'initiativeId') === id);
@@ -553,10 +572,11 @@ export function Initiative() {
           <p className="meta mt-6">{arr(i.data, 'organizers').length ? `Organizers: ${arr(i.data, 'organizers').join(', ')}` : ''}</p>
         </div>
       </header>
-      <Page className="grid lg:grid-cols-[1fr_320px] gap-12">
+      <Page className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-12 [&>*]:min-w-0">
         <div>
           <Body text={i.body} />
           <div className="my-6"><RecordActions record={i} /></div>
+          <RelatedIssue record={i} className="mb-6" />
           <section className="mt-10" aria-labelledby="tasks-h">
             <h2 id="tasks-h" className="font-display text-3xl rule pt-4 mb-2">Open work</h2>
             {tasks.isLoading ? <Skeleton /> : tasks.error ? <ErrorState error={tasks.error} onRetry={() => tasks.refetch()} /> : taskItems.length === 0 ? <p className="font-serif italic text-muted-foreground py-4">No tasks posted yet.</p> : <ul className="divide-y divide-border">{taskItems.map((t) => <TaskRow key={t.id} t={t} />)}</ul>}
@@ -577,6 +597,11 @@ export function Initiative() {
 
 /* ------------------------------- EVENTS ------------------------------- */
 export function Events() {
+  const mods = useModules();
+  if (!mods.organizing) return <ModuleOff title="Organizing is not enabled here" />;
+  return <EventsInner />;
+}
+function EventsInner() {
   const [page, setPage] = useState(1);
   const [past, setPast] = useState(false);
   const q = useList({ kind: 'event', page }, 60_000);
@@ -631,7 +656,7 @@ export function EventPage() {
   const [consent, setConsent] = useState(false);
   const { restricted } = useRestricted();
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  if (q.isLoading) return <Page narrow><Skeleton lines={8} /></Page>;
+  if (q.isLoading) return <Page className="min-h-[85vh]"><Skeleton lines={8} /></Page>;
   if (q.error || !q.data) return <RecordError error={q.error} what="Event" retry={() => q.refetch()} />;
   const e = q.data;
   const d = e.data;
@@ -648,8 +673,8 @@ export function EventPage() {
     try { const r = await run(a, id, v, 'event'); setMsg({ ok: r.ok, text: r.message + (a === 'rsvp' && r.data?.startsAt ? ` ${eventSchedule(r.data).label}` : '') }); q.refetch(); } catch (x) { setMsg({ ok: false, text: errMsg(x) }); }
   };
   return (
-    <Page>
-      <div className="grid lg:grid-cols-[1fr_380px] gap-12">
+    <Page className="min-h-[85vh]">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] gap-12 [&>*]:min-w-0">
         <div className="rise">
           <Link href="/events" className="kicker">Event</Link>
           {cancelled && <div className="mt-3"><Notice tone="bad">This event has been cancelled.</Notice></div>}
@@ -663,6 +688,7 @@ export function EventPage() {
           </dl>
           <div className="mt-10"><Body text={e.body} /></div>
           <div className="mt-6"><RecordActions record={e} /></div>
+          <RelatedIssue record={e} className="mt-6" />
         </div>
         <aside className="lg:sticky lg:top-24 self-start panel p-6 space-y-5">
           <p className="text-sm" data-testid="text-rsvp-schedule">{eventSchedule(d).label}</p>
@@ -694,7 +720,7 @@ export function EventPage() {
 }
 
 /* ------------------------------- SEARCH ------------------------------- */
-const SEARCH_KINDS = [['article', 'Stories'], ['topic', 'Discussions'], ['initiative', 'Initiatives'], ['event', 'Events']] as const;
+const SEARCH_KINDS_ALL = [['issue', 'Issues', 'issues'], ['article', 'Stories', ''], ['topic', 'Discussions', 'community'], ['initiative', 'Initiatives', 'organizing'], ['event', 'Events', 'organizing']] as const;
 function SearchGroup({ kind, label, q }: { kind: string; label: string; q: string }) {
   const r = useList({ kind, q });
   if (r.isLoading) return <div><h2 className="kicker mb-3">{label}</h2><Skeleton lines={2} /></div>;
@@ -713,6 +739,7 @@ export function SearchPage() {
   const initial = qp('q') ?? '';
   const [text, setText] = useState(initial);
   const [term, setTerm] = useState(initial);
+  const mods = useModules();
   useEffect(() => { const q = new URLSearchParams(search).get('q') ?? ''; setText(q); setTerm(q); }, [search]);
   return (
     <Page>
@@ -723,7 +750,7 @@ export function SearchPage() {
         <button className="btn btn-ink" data-testid="button-search"><SearchIcon size={16} />Search</button>
       </form>
       {term.length < 2 ? <p className="font-serif italic text-muted-foreground">Type at least two characters.</p> : (
-        <div className="grid md:grid-cols-2 gap-10">{SEARCH_KINDS.map(([k, l]) => <SearchGroup key={k + term} kind={k} label={l} q={term} />)}</div>
+        <div className="grid md:grid-cols-2 gap-10">{SEARCH_KINDS_ALL.filter(([, , m]) => !m || mods[m]).map(([k, l]) => <SearchGroup key={k + term} kind={k} label={l} q={term} />)}</div>
       )}
     </Page>
   );
@@ -766,6 +793,11 @@ function MyPayments() {
 }
 
 export function Support() {
+  const mods = useModules();
+  if (!mods.support) return <ModuleOff title="Support is not offered here" />;
+  return <SupportInner />;
+}
+function SupportInner() {
   const { data: site } = useSite();
   const { data: me } = useMe();
   const { run, pending } = useAct();

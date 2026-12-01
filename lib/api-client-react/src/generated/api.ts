@@ -29,6 +29,7 @@ import type {
   ActionResult,
   ContentRecord,
   HealthStatus,
+  IssueHub,
   ListRecordsParams,
   MemberContext,
   RecordInput,
@@ -887,6 +888,101 @@ export function useGetWorkspace<TData = Awaited<ReturnType<typeof getWorkspace>>
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetWorkspaceQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetIssueHubUrl = (id: string,) => {
+
+
+
+
+  return `/api/issues/${id}/hub`
+}
+
+export const getIssueHub = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<IssueHub> => {
+
+  return customFetch<IssueHub>(getGetIssueHubUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetIssueHubQueryKey = (id: string,) => {
+    return [
+    `/api/issues/${id}/hub`
+    ] as const;
+    }
+
+
+export const getGetIssueHubQueryOptions = <TData = Awaited<ReturnType<typeof getIssueHub>>, TError = ErrorType<unknown>>(id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getIssueHub>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetIssueHubQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getIssueHub>>> = ({ signal }) => getIssueHub(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getIssueHub>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetIssueHubQueryResult = NonNullable<Awaited<ReturnType<typeof getIssueHub>>>
+export type GetIssueHubQueryError = ErrorType<unknown>
+
+
+export function useGetIssueHub<TData = Awaited<ReturnType<typeof getIssueHub>>, TError = ErrorType<unknown>>(
+ id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getIssueHub>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getIssueHub>>,
+          TError,
+          Awaited<ReturnType<typeof getIssueHub>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetIssueHub<TData = Awaited<ReturnType<typeof getIssueHub>>, TError = ErrorType<unknown>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getIssueHub>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getIssueHub>>,
+          TError,
+          Awaited<ReturnType<typeof getIssueHub>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetIssueHub<TData = Awaited<ReturnType<typeof getIssueHub>>, TError = ErrorType<unknown>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getIssueHub>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGetIssueHub<TData = Awaited<ReturnType<typeof getIssueHub>>, TError = ErrorType<unknown>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getIssueHub>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetIssueHubQueryOptions(id,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

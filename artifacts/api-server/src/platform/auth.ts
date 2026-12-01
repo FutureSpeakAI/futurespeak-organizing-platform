@@ -37,6 +37,16 @@ export const auth = betterAuth({
   user: { deleteUser: { enabled: false } },
   session: { expiresIn: 60 * 60 * 24 * 7, updateAge: 60 * 60, cookieCache: { enabled: false } },
   socialProviders,
+  databaseHooks:{
+    account:{create:{after:async account=>{
+      if(["google","apple","microsoft"].includes(account.providerId)){
+        // This hook runs only after the authentication library's successful
+        // state-checked provider exchange/link, not after saving configuration.
+        const {providerObservation}=await import("./operations");
+        await providerObservation(`${account.providerId} sign-in`,"verified",account.accountId);
+      }
+    }}},
+  },
   plugins: [twoFactor({ issuer: "FutureSpeak.AI" })],
   hooks: {
     after:createAuthMiddleware(async ctx=>{

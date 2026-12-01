@@ -3,6 +3,7 @@ import { timingSafeEqual,createHash } from "node:crypto";
 import { z } from "zod";
 import {mediaAccessible,referencedMedia,discardUnusedUploads} from "./media-access";
 import {queueSocial} from "./social-queue";
+import {composerDestinations} from "./composer";
 import { query, assert, uid, transaction, audit, throttle } from "./database";
 import { requireActor, privileged, hasRole, award, type Actor } from "./auth";
 import { clean, safeUrl, record, readable, serialize, manager, moderator, editor, scoped } from "./content";
@@ -13,6 +14,9 @@ import {paymentOperation} from "./payment-operations";
 import {newsletterAction} from "./newsletter";
 import {newsletterCampaignAction} from "./newsletter-campaigns";
 import { uploadUrl, confirmUpload } from "./media";
+import {memberDraft,eventFollowup} from "./issues";
+import {operationalHealth} from "./operations";
+import {moduleDefaults} from "./modules";
 
 const settingsSchema=z.object({
   name:z.string().min(2).max(100).optional(),tagline:z.string().max(200).optional(),
@@ -21,6 +25,7 @@ const settingsSchema=z.object({
   contactEmail:z.string().email().optional().or(z.literal("")),policyText:z.string().max(20000).optional(),
   primary:z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),accent:z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   logo:z.string().max(2000).optional(),sourceUrl:z.string().url().optional(),categories:z.array(z.string().min(1).max(100)).min(1).max(20).optional(),
+  modules:z.object(Object.fromEntries(Object.keys(moduleDefaults).map(k=>[k,z.boolean().optional()]))).strict().optional(),
 });
 const profileSchema=z.object({name:z.string().min(2).max(80),bio:z.string().max(2000).optional(),locality:z.string().max(200).optional(),avatar:z.string().max(2000).optional(),publicBio:z.boolean().optional(),publicAvatar:z.boolean().optional(),publicLocality:z.boolean().optional(),publicHistory:z.boolean().optional(),publicAchievements:z.boolean().optional()});
 function sameSecret(a:string,b:string){const digest=(s:string)=>createHash("sha256").update(s).digest();return timingSafeEqual(digest(a),digest(b));}
@@ -38,10 +43,16 @@ export async function exportAccount(who: Actor) {
   const notifications=await query("SELECT record_id,type,created_at,read_at FROM notifications WHERE user_id=$1",[who.id]);
   const media=await query("SELECT id,content_type,size,alt,status,created_at FROM media WHERE owner_id=$1",[who.id]);
   const loginProviders=await query('SELECT "providerId","accountId","createdAt" FROM account WHERE "userId"=$1',[who.id]);
-  return {exportedAt:new Date().toISOString(),profile:{name:who.name,email:who.email,...who.profile},roles:who.roles,preferences:who.preferences,content,commitments,payments,paymentTransactions,consent,newsletter,newsletterIssues,newsletterDeliveries,achievements,interactions,notifications,media,loginProviders};
+  const drafts=await query("SELECT draft_key,record_id,kind,body,title,version,updated_at FROM member_drafts WHERE user_id=$1",[who.id]);
+  return {exportedAt:new Date().toISOString(),profile:{name:who.name,email:who.email,...who.profile},roles:who.roles,preferences:who.preferences,content,commitments,payments,paymentTransactions,consent,newsletter,newsletterIssues,newsletterDeliveries,achievements,interactions,notifications,media,loginProviders,drafts};
 }
 export async function perform(who: Actor | null, input: any, req: Request): Promise<any> {
   const {action,id="",value={}}=input; await throttle(`action-ip:${req.ip||"unknown"}`,120,60);
+  const [features]=await query("SELECT data->'modules' AS modules FROM installation WHERE id=1");
+  const feature=features.modules||{};
+  if(["rsvp","claim-task","assign-task"].includes(action))assert(feature.organizing!==false,409,"Organizing is switched off. Existing commitments can still be cancelled.");
+  if(action==="checkout")assert(feature.support!==false,503,"Contributions are not open on this installation.");
+  if(["queue-social","retry-social","newsletter","newsletter-campaign-queue"].includes(action))assert(feature.distribution!==false,503,"Distribution is switched off. Existing unsubscribe and cancellation controls remain available.");
   if(["rsvp","cancel-rsvp","claim-task","complete-task","confirm-task","attendance","roster","assign-task","release-task"].includes(action)) return organizing(who,action,id,value);
   if(action==="checkout")return checkout(who,value);
   if(action==="billing-portal")return billingPortal(who);
@@ -63,6 +74,11 @@ export async function perform(who: Actor | null, input: any, req: Request): Prom
   }
   requireActor(who);
   assert(who.status==="active"||["export-account","delete-account"].includes(action),403,"This account is restricted. You may review notices and submit an appeal.");
+  if(["save-draft","delete-draft"].includes(action))return memberDraft(who,action,id,value);
+  if(["prepare-event-followup","event-followups","cancel-event-followup"].includes(action))return eventFollowup(who,action,id,value);
+  if(action==="operational-health"){privileged(who,"owner","administrator");return {ok:true,message:"Observed installation health; unknown states are not successful backups or deliveries.",data:await operationalHealth()};}
+  if(action==="composer-destinations"){privileged(who,"owner","administrator");return {ok:true,message:"Configured destinations, not a claim of provider verification.",data:await composerDestinations()};}
+  if(action==="read-all-notifications"){await query("UPDATE notifications SET read_at=coalesce(read_at,now()) WHERE user_id=$1",[who.id]);return {ok:true,message:"Your current notifications were marked read."};}
   if(action.startsWith("newsletter-campaign"))return newsletterCampaignAction(action,id,value,who);
   if(["bookmark","follow","mute","helpful","block"].includes(action)){
     assert(typeof value.enabled==="boolean",400,"Choose enabled or disabled.");
@@ -88,7 +104,7 @@ export async function perform(who: Actor | null, input: any, req: Request): Prom
     return {ok:true,message:"Profile saved. Private fields remain private."};
   }
   if(action==="preferences") {
-    const p=z.object({replies:z.boolean().optional(),events:z.boolean().optional(),newsletter:z.boolean().optional(),email:z.boolean().optional(),mentions:z.boolean().optional(),tasks:z.boolean().optional()}).strict().parse(value);
+    const p=z.object({replies:z.boolean().optional(),events:z.boolean().optional(),newsletter:z.boolean().optional(),email:z.boolean().optional(),mentions:z.boolean().optional(),tasks:z.boolean().optional(),issues:z.boolean().optional(),cadence:z.enum(["in_app","immediate","daily","weekly"]).optional()}).strict().parse(value);
     await query("UPDATE membership SET preferences=preferences||$2 WHERE user_id=$1",[who.id,JSON.stringify(p)]);return {ok:true,message:"Notification preferences saved. Delivery depends on configured providers."};
   }
   if(action==="read-notification"){
@@ -183,10 +199,10 @@ export async function perform(who: Actor | null, input: any, req: Request): Prom
   }
   if(action==="moderate-discussion"){
     privileged(who,"owner","administrator","moderator");const row=await record(id);
-    assert(["article","topic"].includes(row.kind)&&["published","locked"].includes(row.status),404,"Published discussion not found.");
+    assert(["article","topic","issue"].includes(row.kind)&&["published","locked"].includes(row.status),404,"Published discussion not found.");
     assert(typeof value.reason==="string"&&value.reason.length>=5,400,"Explain the human moderation decision.");
     await transaction(async client=>{
-      await query("UPDATE content SET status=$2,data=data||$3,version=version+1,updated_at=now() WHERE id=$1",[id,row.kind==="article"?row.status:value.locked?"locked":"published",JSON.stringify({locked:!!value.locked,pinned:!!value.pinned,decision:clean(value.reason)})],client);
+      await query("UPDATE content SET status=$2,data=data||$3,version=version+1,updated_at=now() WHERE id=$1",[id,["article","issue"].includes(row.kind)?row.status:value.locked?"locked":"published",JSON.stringify({locked:!!value.locked,pinned:!!value.pinned,decision:clean(value.reason)})],client);
       if(row.author_id)await query("INSERT INTO content(id,kind,title,body,status,data,author_name) VALUES($1,'report','Discussion moderation notice',$2,'resolved',$3,'Moderation team')",[uid(),clean(value.reason),JSON.stringify({subjectId:row.author_id,targetId:id,decision:clean(value.reason)})],client);
       await audit(who.id,"discussion-moderated",id,{locked:!!value.locked,pinned:!!value.pinned,reason:clean(value.reason)},client);
     });return {ok:true,message:"Discussion settings saved. Article publication status was not changed."};
@@ -262,12 +278,29 @@ export async function perform(who: Actor | null, input: any, req: Request): Prom
   if(action==="ad-metrics"){privileged(who,"owner","administrator");return {ok:true,message:"Aggregate counts only; no member targeting.",data:{metrics:await query("SELECT * FROM ad_metrics ORDER BY day DESC LIMIT 100")}};}
   if(action==="audit"){privileged(who,"owner","administrator");return {ok:true,message:"Administrative audit trail.",data:{events:await query("SELECT id,action,target,detail,created_at FROM audit ORDER BY created_at DESC LIMIT 100")}};}
   if(action==="jobs"){privileged(who,"owner","administrator");return {ok:true,message:"Durable background work.",data:{jobs:await query("SELECT id,type,record_id,status,attempts,run_at,last_error,provider_id,updated_at FROM jobs ORDER BY created_at DESC LIMIT 100")}};}
+  if(action==="reconcile-job"){
+    privileged(who,"owner","administrator");
+    return transaction(async client=>{
+      const [job]=await query("SELECT * FROM jobs WHERE id=$1 FOR UPDATE",[id],client);
+      assert(job?.status==="needs_review"&&job.provider_id&&["mail","social"].includes(job.type),409,"This job has no stored provider-confirmed result to finalize.");
+      if(job.type==="social"){
+        await query("SELECT id FROM content WHERE id=$1 FOR UPDATE",[job.record_id],client);
+        const current=await record(job.record_id,client);
+        assert(current.version===job.payload.queuedVersion,409,"The local draft changed. Preserve it and reconcile the previous approved snapshot separately; do not republish.");
+        await query("UPDATE content SET status='published',data=data||$2,version=version+1,updated_at=now() WHERE id=$1",[job.record_id,JSON.stringify({providerId:job.provider_id,lastError:null})],client);
+      }
+      await query("UPDATE jobs SET status=$2,last_error=NULL,payload=CASE WHEN type='mail' THEN '{}'::jsonb ELSE payload END,updated_at=now() WHERE id=$1",[id,job.type==="mail"?"sent":"published"],client);
+      await audit(who.id,"job.provider_result_finalized",id,{providerId:job.provider_id,externalRequest:false},client);
+      return {ok:true,message:"Stored provider-confirmed result finalized locally. Nothing was sent or published again."};
+    });
+  }
   if(action==="review-job"||action==="retry-job"){
     privileged(who,"owner","administrator");
     return transaction(async client=>{
     const [job]=await query("SELECT * FROM jobs WHERE id=$1 FOR UPDATE",[id],client);assert(job,404,"Job not found.");
+    assert(!job.provider_id,409,"A provider-confirmed identifier already exists. Finalize that result locally; do not retry or claim non-delivery.");
     if(action==="review-job")assert(job.status==="needs_review"&&value.confirmedNotPublished===true&&["retry","cancel"].includes(value.decision),400,"Confirm that you checked the provider and that nothing was published before retrying or cancelling.");
-    else assert(["failed","authorization_required"].includes(job.status)&&["mail","media-delete","newsletter-dispatch"].includes(job.type),409,"Only safely failed mail or idempotent maintenance work can be retried here after fixing its configuration.");
+    else assert(["failed","authorization_required"].includes(job.status)&&["mail","media-delete","newsletter-dispatch","notification-digest"].includes(job.type),409,"Only safely failed mail or idempotent maintenance work can be retried here after fixing its configuration.");
     const status=value.decision==="cancel"?"cancelled":"queued";
     await query("UPDATE jobs SET status=$2,run_at=now(),last_error=NULL,locked_at=NULL,updated_at=now() WHERE id=$1",[id,status],client);
     if(job.type==="social"){const changed=await query("UPDATE content SET status=$2,version=version+1,updated_at=now() WHERE id=$1 RETURNING version",[job.record_id,status],client);if(changed[0])await query("UPDATE jobs SET payload=jsonb_set(payload,'{queuedVersion}',to_jsonb($2::int)) WHERE id=$1",[id,changed[0].version],client);}

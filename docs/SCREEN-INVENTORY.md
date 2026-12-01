@@ -6,6 +6,18 @@ This is the runnable product, not a component gallery. Every staff action below 
 
 ## Public and shared journeys
 
+### Connected-journey additions
+
+| Surface | Real actions and stored state | Important recovery and privacy states |
+|---|---|---|
+| Issues `/issues`, `/issues/:id` | Dated explanation, sources, questions, related reporting/opportunities, one canonical discussion, updates, outcomes and follow/unfollow | Empty sections omitted; private children require current authorized staff scope and session proof; canonical retarget conflicts with an actual simultaneous comment rather than orphaning it |
+| Member home `/account` | Saved reading, explicitly followed items, unread/read activity, private server drafts, cadence preferences, commitments | Optimistic draft generations survive stale saves/discards and recreation; destination and guest text survive authentication; muted/blocked/unpublished/read notifications are suppressed before dispatch |
+| Publishing and organizing administration | Issue/article relationships, scoped events/tasks, evidence-supported outcomes and consent-aware follow-up preparation | Save/reload/edit/publication/revisions; no invented outcome or implied follow-up delivery |
+| Social/newsletter administration | Explicit destinations, text/image capability disclosure, validated cropped copies and Undo, review/approval, cancellation, queue/recovery | Unsupported images rejected rather than dropped; editor newsletter access is separate from owner/admin social/provider access; positive transport evidence cannot become an automatic duplicate retry |
+| Settings and installation health | Six independent module switches, provider evidence states, backup/restore observations, queued/failed work, safe recovery | Disabling a module preserves records and existing member commitments; a saved toggle is not verified delivery or an observed successful backup |
+
+The checklist below remains the wider product inventory. This addition does not claim an exhaustive role × state × device accessibility audit.
+
 | Screen / route | Primary interactions | Access and persistence |
 |---|---|---|
 | Home `/` | Lead and supporting coverage, discussions, initiatives/events, newsletter opt-in, navigation | Public; database content, explicitly labeled removable demonstrations |

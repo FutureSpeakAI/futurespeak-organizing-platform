@@ -54,3 +54,11 @@ Queueing freezes an approved content/media snapshot, expected revision and inten
 - https://developers.facebook.com/docs/instagram-platform/content-publishing/
 - https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api
 - https://docs.x.com/x-api/posts/create-post (automated documentation access was blocked; live validation remains required)
+
+## Composer capability boundaries
+
+The composer selects one server-configured destination per platform and binds approved work to that configuration. Changing credentials/account configuration after approval stops the queued attempt rather than publishing to a different destination. Scheduling is performed by this installation's durable queue. Configuration alone is not verified delivery.
+
+Current adapters publish text to Bluesky, Mastodon, Facebook Pages, LinkedIn and X; they reject attached images rather than silently discard them. Instagram publishes an image with a caption. Its adapter does not transmit native alt text: the entered image description is appended visibly to the caption and included in the preview/limit. The editor can create an accurately previewed cropped copy through the normal validated-media upload pipeline; it never overwrites the original. Provider-side formats/limits, permissions, review and fees remain applicable. Multiple same-platform accounts, video, carousels and personal Facebook-profile auto-posting are not supported.
+
+Operational provider evidence records actual acceptance/failure against a configuration fingerprint. Injected provider fixtures and loopback SMTP do not establish live verification. A positive response followed by a local database failure is quarantined with its returned identifier; an owner can finalize the stored result locally without sending again. Unknown outcomes require provider reconciliation before a retry.
