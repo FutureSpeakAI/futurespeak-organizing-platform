@@ -52,6 +52,16 @@ try{
   const license=await fetch(environment.APP_URL+"/api/source/license");require(license.ok&&(await license.text()).includes("GNU AFFERO GENERAL PUBLIC LICENSE"),"Public license offer failed.");
   passed("Anonymous license and complete corresponding-source archive were reachable");
   await run("pnpm",["--filter","@workspace/api-server","seed"]);
+  const missing=await fetch(environment.APP_URL+`/news/verification-missing-${suffix}`),missingHTML=await missing.text();
+  require(missing.status===404&&missing.headers.get("content-type")?.includes("text/html")&&missing.headers.get("cache-control")==="no-store"&&missing.headers.get("x-robots-tag")==="noindex","Missing production content did not return a non-cacheable, noindex HTML 404.");
+  require(missingHTML.includes("<h1>Content not found</h1>")&&missingHTML.includes('href="/">Return home</a>')&&missingHTML.includes('type="module"'),"Missing production content lost application or no-JS recovery.");
+  passed("Production missing-content document retained HTTP 404, no private content, application loading and no-JS recovery");
+  if(process.env.VERIFY_BROWSER_REVIEW==="1"){
+    // The server remains production-mode. Only its disposable fixture client
+    // runs in test mode, preserving the client's production-database guard.
+    const output=await run("pnpm",["--filter","@workspace/api-server","exec","tsx","tests/review-regressions.mts"],{...environment,NODE_ENV:"test",BROWSER_BASE_URL:environment.APP_URL,TEST_BASE_URL:environment.APP_URL});
+    console.log(output);
+  }
   const storyHTML=await(await fetch(environment.APP_URL+"/news/demo-community-decisions")).text();require(storyHTML.includes("<h1>")&&storyHTML.includes('property="og:image"'),"Article is missing crawler-visible markup/metadata.");
   const image=await fetch(environment.APP_URL+"/api/share/demo-community-decisions.png");require(image.ok&&image.headers.get("content-type")?.includes("image/png"),"Share PNG failed.");passed("Neutral removable seed, crawler-readable article and per-article share PNG");
   const password=randomBytes(24).toString("base64url");

@@ -86,8 +86,17 @@ if(process.env.NODE_ENV==="production"){
       html=html.replace("<title>FutureSpeak.AI</title>",`<title>${escape(cfg.name)}</title>`).replaceAll('content="FutureSpeak.AI"',`content="${escape(cfg.name)}"`);
       const match=req.path.match(/^\/(?:news|community|initiatives|events)\/([a-zA-Z0-9_-]+)/);
       if(match){
-        const {record,readable}=await import("./platform/content");const {site}=await import("./platform/routes");
-        const row=await record(match[1]);if(!readable(null,row)){res.status(404).send("Content not found");return;}const cfg=await site();
+        const {record,readable}=await import("./platform/content");
+        let row:Awaited<ReturnType<typeof record>>|undefined;
+        try{row=await record(match[1]);}catch(error){if(!(error instanceof HttpError&&error.status===404))throw error;}
+        if(!row||!readable(null,row)){
+          // Keep the correct HTTP status and disclose no private title/body,
+          // while retaining the usable application and a no-JS recovery link.
+          html=html.replace(/<title>.*?<\/title>/s,`<title>Content not found — ${escape(cfg.name)}</title>`)
+            .replace("</head>",'<meta name="robots" content="noindex,nofollow"/></head>')
+            .replace('<div id="root"></div>','<div id="root"><main id="main-content"><h1>Content not found</h1><p>This content is unavailable or no longer public.</p><a href="/">Return home</a></main></div>');
+          res.status(404).set("Cache-Control","no-store").set("X-Robots-Tag","noindex").type("html").send(html);return;
+        }
         const title=escape(`${row.title} — ${cfg.name}`);const url=escape(`${cfg.canonicalUrl.replace(/\/$/,"")}${req.path}`);
         html=html.replace(/<title>.*?<\/title>/s,`<title>${title}</title>`).replace(/<meta (?:name="(?:description|twitter:title|twitter:description)"|property="og:(?:title|description)") content="[^"]*" \/>/g,"").replace("</head>",`<meta name="description" content="${escape(row.data.excerpt||row.body.slice(0,180))}"/><link rel="canonical" href="${url}"/><meta property="og:title" content="${title}"/><meta property="og:description" content="${escape(row.data.excerpt||row.body.slice(0,180))}"/><meta property="og:url" content="${url}"/><meta property="og:image" content="${escape(`${cfg.canonicalUrl}/api/share/${row.id}.png`)}"/><meta name="twitter:title" content="${title}"/><meta name="twitter:description" content="${escape(row.data.excerpt||row.body.slice(0,180))}"/></head>`).replace('<div id="root"></div>',`<div id="root"><article><h1>${escape(row.title)}</h1>${row.body.split("\n\n").map((p:string)=>`<p>${escape(p)}</p>`).join("")}</article></div>`);
       }
