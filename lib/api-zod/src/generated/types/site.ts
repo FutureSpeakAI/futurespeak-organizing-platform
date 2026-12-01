@@ -6,6 +6,7 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { IntegrationStatus } from './integrationStatus';
+import type { SiteSupportMode } from './siteSupportMode';
 
 export interface Site {
   name: string;
@@ -17,6 +18,9 @@ export interface Site {
   sourceUrl?: string;
   supportPayee?: string;
   supportWording?: string;
+  supportAvailable: boolean;
+  supportMode: SiteSupportMode;
+  supportMessage: string;
   contactEmail?: string;
   policyText?: string;
   timezone: string;

@@ -46,6 +46,7 @@ jobs:
       - run: pnpm --filter @workspace/api-server test
       - run: pnpm --filter @workspace/api-server exec playwright install --with-deps chromium
       - run: pnpm --filter @workspace/api-server exec tsx tests/browser-gauntlet.mts
+      - run: pnpm --filter @workspace/api-server exec tsx tests/review-regressions.mts
       - uses: actions/upload-artifact@v4
         if: always()
         with:

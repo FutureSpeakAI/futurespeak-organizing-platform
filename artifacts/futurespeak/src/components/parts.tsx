@@ -12,11 +12,12 @@ import {
   getGetWorkspaceQueryKey,
   type ContentRecord,
 } from '@workspace/api-client-react';
-import { mfaState, useAct, useMe, errMsg, pending, ago, interacted, here, hasRole, str, downloadFile, useRestricted, copyText, errStatus } from '@/lib/fs';
+import { mfaState, useAct, useMe, errMsg, pending, ago, interacted, here, hasRole, str, downloadFile, useRestricted, copyText, errStatus, revealDestination } from '@/lib/fs';
 import { ToastAction } from '@/components/ui/toast';
 import { useToast } from '@/hooks/use-toast';
 import { Skeleton, ErrorState, Notice } from '@/components/shell';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { eventSchedule } from '@/lib/tz';
 
 export function useWorkspace(enabled: boolean) {
   return useGetWorkspace({ query: { enabled, queryKey: getGetWorkspaceQueryKey() } });
@@ -82,7 +83,7 @@ export function ReportDialog({ targetId, open, onOpenChange }: { targetId: strin
 function shareUrl() { return window.location.origin + window.location.pathname; }
 export function shareCaption(r: ContentRecord): string {
   const ex = str(r.data, 'excerpt') || r.body.replace(/[#>*_-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 180);
-  const when = r.kind === 'event' && str(r.data, 'startsAt') ? ` (${new Date(str(r.data, 'startsAt')).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })})` : '';
+  const when = r.kind === 'event' && str(r.data, 'startsAt') ? ` (${eventSchedule(r.data).label})` : '';
   return `${r.title}${when}${ex ? ` - ${ex}${ex.length >= 180 ? '...' : ''}` : ''}`;
 }
 
@@ -314,7 +315,7 @@ export function Discussion({ root }: { root: ContentRecord }) {
     if (!scrolled.current && q.data && (h === '#discussion' || h.startsWith('#c-'))) {
       scrolled.current = true;
       const el = document.getElementById(h.slice(1)) ?? document.getElementById('discussion');
-      el?.scrollIntoView();
+      if (el) revealDestination(el);
       if (h.startsWith('#c-')) el?.classList.add('bg-accent/10');
     }
   }, [q.data]);
@@ -331,7 +332,7 @@ export function Discussion({ root }: { root: ContentRecord }) {
   return (
     <section id="discussion" aria-labelledby="disc-h" className="scroll-mt-24">
       <div className="flex flex-wrap gap-3 items-baseline justify-between rule pt-4 mb-6">
-        <h2 id="disc-h" className="font-display text-3xl">Discussion</h2>
+        <h2 id="disc-h" tabIndex={-1} className="font-display text-3xl">Discussion</h2>
         <span className="flex gap-2 items-center"><SafetyToggle type="mute" id={root.id} label="Mute thread" onLabel="Muted" body="You will stop getting notifications for new replies here. You can undo this any time from your account." kind={root.kind} /><span className="meta" data-testid="text-comment-count">{q.data ? `${q.data.total} ${q.data.total === 1 ? 'response' : 'responses'}` : ''}</span></span>
       </div>
       {locked ? <Notice tone="warn">This discussion is locked by moderators. Existing responses remain visible.</Notice> : <Composer rootId={root.id} />}

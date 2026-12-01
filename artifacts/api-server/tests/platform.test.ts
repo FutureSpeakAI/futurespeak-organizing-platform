@@ -1,4 +1,4 @@
-import { test,after } from "node:test";
+import { test,after,beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID,randomBytes,createHmac } from "node:crypto";
 import { query,pool,uid } from "../src/platform/database";
@@ -18,10 +18,21 @@ const origin=process.env.APP_URL||(process.env.REPLIT_DEV_DOMAIN?`https://${proc
 const userIds:string[]=[];const recordIds:string[]=[];const paymentIds:string[]=[];const eventIds:string[]=[];
 const mediaIds:string[]=[];
 const run=randomUUID().slice(0,8);
+let writeTimes:number[]=[];
+// Pace entire test cases, never an in-flight race. Do not weaken production
+// throttles or clear real visitors' counters to make a large suite pass.
+beforeEach(async()=>{
+  writeTimes=writeTimes.filter(t=>Date.now()-t<60000);
+  if(writeTimes.length>=110){
+    await new Promise(r=>setTimeout(r,Math.max(0,60050-(Date.now()-writeTimes.at(-1)!))));
+    writeTimes=[];
+  }
+});
 // Isolated test-network address: never clear real visitors' spam counters.
 const testIP=`198.51.100.${parseInt(run.slice(0,2),16)%250+1}`;
 type Client={id:string,cookie:string,name:string,email:string,password:string};
 async function request(path:string,method="GET",data?:any,client?:Client){
+  if(!["GET","HEAD","OPTIONS"].includes(method))writeTimes.push(Date.now());
   const res=await fetch(`${base}/api${path}`,{method,headers:{Origin:origin,"X-Forwarded-For":testIP,...(data?{"Content-Type":"application/json"}:{}),...(client?{Cookie:client.cookie}:{})},body:data?JSON.stringify(data):undefined,redirect:"manual"});
   let body:any;try{body=await res.json();}catch{body={};}
   return {res,body};
@@ -682,6 +693,142 @@ test("50 genuinely earned recognition requires explicit recorded visibility cons
   assert.deepEqual((await query("SELECT granted FROM consent_history WHERE subject_id=$1 AND purpose='public-achievements' ORDER BY created_at",[person.id])).map(x=>x.granted),[true,false]);
   assert.equal((await query("SELECT id FROM achievements WHERE user_id=$1",[person.id])).length,1);
 });
+test("51 session-level MFA gates direct private reads, simultaneous sessions, demotion and authenticator reset",async()=>{
+  await fixtureRole(owner,"owner");
+  const staff=await account("SessionBoundary");
+  const signIn=async()=>{
+    const result=await request("/auth/sign-in/email","POST",{email:staff.email,password:staff.password});
+    assert.equal(result.res.status,200);
+    return {...staff,cookie:result.res.headers.getSetCookie().map(c=>c.split(";")[0]).join("; ")};
+  };
+  const olderMember=await signIn(),simultaneous=await signIn();
+  let backupCodes:string[]=[];
+  const enable=async(client:Client)=>{
+    const start=await request("/auth/two-factor/enable","POST",{password:staff.password},client);
+    assert.equal(start.res.status,200,JSON.stringify(start.body));cookies(client,start.res);
+    backupCodes=start.body.backupCodes;
+    return new URL(start.body.totpURI).searchParams.get("secret")!;
+  };
+  const verify=async(client:Client,secret:string)=>{
+    const result=await request("/auth/two-factor/verify-totp","POST",{code:totp(secret)},client);
+    assert.equal(result.res.status,200,JSON.stringify(result.body));cookies(client,result.res);
+    assert.equal((await request("/session","GET",undefined,client)).body.mfaVerified,true);
+  };
+  const secret=await enable(staff);await verify(staff,secret);
+  assert.equal((await request("/action","POST",{action:"role",id:staff.id,value:{role:"administrator"}},owner)).res.status,200);
+  const draft=await create("article",{...articleInput(`Private session-bound evidence ${run}`),status:"draft"},owner);
+  const denied=async(client:Client)=>{
+    assert.equal((await request("/action","POST",{action:"payments"},client)).res.status,403);
+    assert.equal((await request("/records?kind=article&view=admin","GET",undefined,client)).res.status,403);
+    assert.equal((await request(`/records/article/${draft.id}`,"GET",undefined,client)).res.status,404,"An unproven staff session must not read another editor's draft.");
+    assert.equal((await request("/workspace","GET",undefined,client)).body.integrations.length,0);
+  };
+  for(const client of [olderMember,simultaneous]){
+    const me=(await request("/session","GET",undefined,client)).body;
+    assert.equal(me.twoFactorEnabled,true);assert.equal(me.mfaVerified,false);await denied(client);
+  }
+  assert.equal((await request(`/records/article/${draft.id}`,"GET",undefined,staff)).res.status,200);
+  await verify(simultaneous,secret);
+  assert.equal((await request("/action","POST",{action:"payments"},simultaneous)).res.status,200);
+  await denied(olderMember);
+  assert.equal((await request("/action","POST",{action:"role",id:staff.id,value:{role:"member"}},owner)).res.status,200);
+  await denied(staff);await denied(simultaneous);
+  assert.equal((await request("/action","POST",{action:"role",id:staff.id,value:{role:"administrator"}},owner)).res.status,200);
+  const disabled=await request("/auth/two-factor/disable","POST",{password:staff.password},simultaneous);
+  assert.equal(disabled.res.status,200);cookies(simultaneous,disabled.res);
+  assert.equal((await query('SELECT p.session_id FROM mfa_sessions p JOIN "session" s ON s.id=p.session_id WHERE s."userId"=$1',[staff.id])).length,0);
+  await denied(staff);await denied(olderMember);
+  const replacement=await enable(simultaneous);await verify(simultaneous,replacement);
+  await denied(staff);await denied(olderMember);
+  assert.equal((await request("/action","POST",{action:"payments"},simultaneous)).res.status,200,"A genuinely verified replacement session must still work.");
+  // Better Auth intentionally limits TOTP verification to three attempts per
+  // ten seconds. Respect that separate authenticator limit; never bypass it.
+  await new Promise(r=>setTimeout(r,11000));
+  const challenged=await signIn();
+  assert.equal((await request("/session","GET",undefined,challenged)).body.authenticated,false,"A password alone must not complete challenged staff sign-in.");
+  await verify(challenged,replacement);
+  assert.equal((await request("/action","POST",{action:"payments"},challenged)).res.status,200);
+  const backup=await signIn();assert.ok(backupCodes.length);
+  const recovery=await request("/auth/two-factor/verify-backup-code","POST",{code:backupCodes[0]},backup);
+  assert.equal(recovery.res.status,200);cookies(backup,recovery.res);
+  assert.equal((await request("/session","GET",undefined,backup)).body.mfaVerified,true);
+  assert.equal((await request("/action","POST",{action:"payments"},backup)).res.status,200);
+  const replay=await signIn();const reused=await request("/auth/two-factor/verify-backup-code","POST",{code:backupCodes[0]},replay);
+  assert.ok([400,401,403].includes(reused.res.status));assert.equal((await request("/session","GET",undefined,replay)).body.authenticated,false);
+});
+
+test("52 finalization publishes the immutable validated snapshot despite a controlled staging replacement",async()=>{
+  const intruder=await account("SnapshotIntruder");
+  const original=await sharp({create:{width:11,height:9,channels:3,background:"#214adf"}}).png().toBuffer();
+  const replacement=await sharp({create:{width:12,height:10,channels:3,background:"#06b6d4"}}).png().toBuffer();
+  const authorized=async(image:Buffer)=>{
+    const result=await request("/action","POST",{action:"upload-url",value:{contentType:"image/png",size:image.length,alt:"Isolated immutable snapshot evidence"}},owner);
+    assert.equal(result.res.status,200);mediaIds.push(result.body.data.objectPath);return result.body.data;
+  };
+  const put=(url:string,data:Buffer,client?:Client)=>fetch(base+new URL(url).pathname,{method:"PUT",headers:{Origin:origin,"Content-Type":"image/png",...(client?{Cookie:client.cookie}:{})},body:data});
+  const grant=await authorized(original);assert.equal((await put(grant.uploadURL,original)).status,204);
+  const lock=await pool.connect();let confirmation:ReturnType<typeof request>|undefined;
+  try{
+    await lock.query("BEGIN");const [{pid}]=(await lock.query("SELECT pg_backend_pid() AS pid")).rows;
+    await lock.query("SELECT id FROM media WHERE id=$1 FOR UPDATE",[grant.objectPath]);
+    confirmation=request("/action","POST",{action:"confirm-upload",value:{objectPath:grant.objectPath}},owner);
+    let observed=false;
+    for(let n=0;n<200;n++){
+      const waiters=await blockedBy(pid);
+      if(waiters.length){const queries=await query("SELECT query FROM pg_stat_activity WHERE pid=ANY($1::int[])",[waiters.map(w=>w.pid)]);observed=queries.some(q=>q.query.includes("UPDATE media SET status='ready'"));if(observed)break;}
+      await new Promise(r=>setTimeout(r,25));
+    }
+    assert.ok(observed,"Prove finalization is waiting after its validated bytes were written, before publishing the media row.");
+    const malicious=Buffer.alloc(original.length,65);
+    assert.equal((await put(grant.uploadURL,malicious)).status,204,"The staging capability may still be usable, but must never point at the validated object.");
+    assert.equal((await request("/action","POST",{action:"confirm-upload",value:{objectPath:grant.objectPath}},intruder)).res.status,404);
+    await lock.query("COMMIT");
+  }finally{await lock.query("ROLLBACK").catch(()=>{});lock.release();}
+  assert.equal((await confirmation!).res.status,200);
+  const [saved]=await query("SELECT storage_key,status FROM media WHERE id=$1",[grant.objectPath]);assert.equal(saved.status,"ready");assert.ok(saved.storage_key.startsWith("validated/"));
+  const imageUrl=`/api/media/${grant.objectPath}`;
+  const story=await create("article",{...articleInput(`Immutable snapshot ${run}`),body:`Validated image ![Isolated snapshot](${imageUrl})`},owner);
+  const publicBytes=async(path:string)=>{const response=await fetch(base+path);assert.equal(response.status,200);return Buffer.from(await response.arrayBuffer());};
+  const expected=await sharp(original).rotate().toBuffer();
+  assert.deepEqual(await publicBytes(imageUrl),expected,"Published bytes must be the captured, decoded and re-encoded original, never the later staging replacement.");
+  assert.equal((await put(grant.uploadURL,replacement,intruder)).status,404);
+  assert.equal((await request("/action","POST",{action:"confirm-upload",value:{objectPath:grant.objectPath}},intruder)).res.status,404);
+  assert.deepEqual(await publicBytes(imageUrl),expected);
+  const fresh=await authorized(replacement);assert.notEqual(fresh.objectPath,grant.objectPath);
+  assert.equal((await put(fresh.uploadURL,replacement)).status,204);
+  assert.equal((await request("/action","POST",{action:"confirm-upload",value:{objectPath:fresh.objectPath}},owner)).res.status,200);
+  const edited=await request(`/records/article/${story.id}`,"PATCH",{...story,body:`Newly validated replacement ![Replacement](/api/media/${fresh.objectPath})`},owner);assert.equal(edited.res.status,200);
+  assert.deepEqual(await publicBytes(`/api/media/${fresh.objectPath}`),await sharp(replacement).rotate().toBuffer());
+  const old=await fetch(base+imageUrl,{headers:{Cookie:owner.cookie}});assert.equal(old.status,200);assert.deepEqual(Buffer.from(await old.arrayBuffer()),expected);
+});
+
+test("53 public support readiness distinguishes unavailable, sandbox configuration and unapproved live keys without contacting a provider",async()=>{
+  const {supportAvailability}=await import("../src/platform/payments");
+  assert.equal(supportAvailability({supportPayee:"Demonstration payee"},{}).supportAvailable,false);
+  const fixture={STRIPE_SECRET_KEY:"sk_test_readiness_fixture_not_provider_credentials",STRIPE_WEBHOOK_SECRET:"whsec_fixture_not_provider_credentials"};
+  assert.equal(supportAvailability({},fixture).supportAvailable,false);
+  assert.equal(supportAvailability({supportPayee:"Demonstration payee"},{STRIPE_SECRET_KEY:fixture.STRIPE_SECRET_KEY}).supportAvailable,false);
+  const configured=supportAvailability({supportPayee:"Demonstration payee"},fixture);
+  assert.equal(configured.supportAvailable,true);assert.equal(configured.supportMode,"sandbox");assert.match(configured.supportMessage,/testing only/);
+  assert.equal(supportAvailability({supportPayee:"Demonstration payee"},{...fixture,STRIPE_SECRET_KEY:"sk_live_fixture_not_provider_credentials"}).supportAvailable,false);
+  const publicSite=(await request("/site")).body;assert.equal(typeof publicSite.supportAvailable,"boolean");
+  if(publicSite.supportMode==="disabled")assert.equal(publicSite.supportAvailable,false);
+});
+
+test("54 event list, detail, RSVP receipt and calendar retain identical DST-transition instants",async()=>{
+  const attendee=await account("CalendarAttendee");
+  const data={startsAt:"2030-11-03T06:30:00Z",endsAt:"2030-11-03T07:30:00Z",timezone:"America/Chicago",venue:"Isolated fixture",capacity:4};
+  const event=await create("event",{title:`Demonstration DST instant ${run}`,body:"Isolated calendar consistency fixture",status:"published",data},owner);
+  const before=(await query("SELECT data FROM content WHERE id=$1",[event.id]))[0].data;
+  const detail=(await request(`/records/event/${event.id}`)).body;
+  const listed=(await request(`/records?kind=event&q=${encodeURIComponent(event.title)}`)).body.items.find((r:any)=>r.id===event.id);
+  const receipt=await request("/action","POST",{action:"rsvp",id:event.id,value:{consent:false}},attendee);assert.equal(receipt.res.status,200);
+  for(const surface of [detail.data,listed.data,receipt.body.data])for(const key of ["startsAt","endsAt","timezone"])assert.equal(surface[key],data[key as keyof typeof data]);
+  const calendar=await fetch(base+`/api/events/${event.id}/calendar`);assert.equal(calendar.status,200);const text=await calendar.text();
+  assert.ok(text.includes("DTSTART:20301103T063000Z"));assert.ok(text.includes("DTEND:20301103T073000Z"));assert.ok(text.includes("Timezone: America/Chicago"));
+  assert.deepEqual((await query("SELECT data FROM content WHERE id=$1",[event.id]))[0].data,before,"Rendering, registration and calendar downloads must not silently change event time.");
+});
+
 async function blockedBy(pid:number){
   // PostgreSQL may report a later waiter as soft-blocked by an earlier waiter,
   // not directly by the original holder. Include the complete wait chain.

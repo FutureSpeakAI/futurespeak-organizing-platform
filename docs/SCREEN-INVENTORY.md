@@ -1,5 +1,7 @@
 # Screen and interaction inventory
 
+The independent-review regression pass adds version-fingerprinted keyboard filter, canonical discussion/Back, unsent draft, support readiness/authentication, event/DST/caption and 320px editorial lifecycle evidence. Publishing, Community, Organizing, People, Money, Advertising, Social and Settings queues were retested at 320, 390, 768, 1024 and 1440 pixels. See REVIEW-REGRESSIONS.md for actual states, reproduction steps, fixture boundaries and the unchanged manual-accessibility/provider gates.
+
 This is the runnable product, not a component gallery. Every staff action below is also checked on the server. The list describes implemented controls, not proof that every role × viewport × error-state combination was tested. See VERIFICATION.md for evidence and explicit limits.
 
 ## Public and shared journeys

@@ -123,7 +123,7 @@ components:
         status: { type: string }
     Site:
       type: object
-      required: [name, tagline, timezone, categories, providers, setupRequired, integrations]
+      required: [name, tagline, timezone, categories, providers, setupRequired, integrations, supportAvailable, supportMode, supportMessage]
       properties:
         name: { type: string }
         tagline: { type: string }
@@ -134,6 +134,9 @@ components:
         sourceUrl: { type: string }
         supportPayee: { type: string }
         supportWording: { type: string }
+        supportAvailable: { type: boolean }
+        supportMode: { type: string, enum: [disabled, sandbox, live] }
+        supportMessage: { type: string }
         contactEmail: { type: string }
         policyText: { type: string }
         timezone: { type: string }

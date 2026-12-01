@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
 import { useQueryClient } from '@tanstack/react-query';
 import { Menu, Search, X, LogOut, AlertTriangle, RotateCw, ShieldCheck } from 'lucide-react';
-import { FALLBACK_NAME, authFetch, hexToHsl, useMe, useSite, STAFF, errMsg, here, resetIdentity, clearPendingDrafts, useRestricted, fmtDate } from '@/lib/fs';
+import { FALLBACK_NAME, authFetch, hexToHsl, useMe, useSite, STAFF, errMsg, here, resetIdentity, clearPendingDrafts, useRestricted, fmtDate, revealDestination } from '@/lib/fs';
 import { useToast } from '@/hooks/use-toast';
 
 export function Mark({ size = 34, className = '' }: { size?: number; className?: string }) {
@@ -150,7 +150,7 @@ function Footer() {
       <div className="border-t border-paper/10">
         <div className="mx-auto max-w-[1320px] px-4 md:px-8 py-5 meta flex flex-wrap gap-4 justify-between">
           <span>{name}</span>
-          <span>Times shown in {site?.timezone || 'local time'}</span>
+          <span>Event times show the event’s timezone and UTC offset.</span>
           <span data-testid="text-powered-by">Powered by FutureSpeak.AI</span>
         </div>
       </div>
@@ -178,8 +178,8 @@ function SetupBanner() {
   const { data: me } = useMe();
   const [loc] = useLocation();
   if (!site?.setupRequired) return null;
-  const operatorView = /^\/(setup|account|admin)(\/|$)/.test(loc) || (me?.roles ?? []).some((r) => STAFF.includes(r));
-  if (!site.setupEnabled && !operatorView) return null;
+  const operatorView = !!me?.authenticated && (loc === '/setup' || (loc.startsWith('/admin') && (me.roles ?? []).some((r) => STAFF.includes(r))));
+  if (!operatorView) return null;
   return (
     <div className="bg-accent/15 border-b border-accent/40 text-sm" role="status">
       <div className="mx-auto max-w-[1320px] px-4 md:px-8 py-2 flex flex-wrap gap-2 items-center">
@@ -199,11 +199,14 @@ function useHashScroll() {
       window.clearInterval(timer);
       const id = decodeURIComponent(window.location.hash.slice(1));
       if (!id) return;
-      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       let tries = 0;
       const attempt = () => {
         const el = document.getElementById(id);
-        if (el) { window.clearInterval(timer); el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); return true; }
+        if (el) {
+          window.clearInterval(timer);
+          revealDestination(el);
+          return true;
+        }
         if (++tries > 40) window.clearInterval(timer);
         return false;
       };

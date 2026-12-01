@@ -56,6 +56,16 @@ export function here(): string {
   return window.location.pathname + window.location.search + window.location.hash;
 }
 
+/** Hash destinations must remain visible below the actual sticky header. */
+export function revealDestination(el: HTMLElement) {
+  const header = document.querySelector('header');
+  el.style.scrollMarginTop = `${(header?.getBoundingClientRect().height ?? 80) + 20}px`;
+  const target = el.id === 'discussion' ? el.querySelector<HTMLElement>('h2') ?? el : el;
+  if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  el.scrollIntoView({ block: 'start', behavior: 'instant' });
+}
+
 export function fmtDate(s?: string, f = 'MMM d, yyyy'): string {
   if (!s) return '';
   const d = new Date(s);

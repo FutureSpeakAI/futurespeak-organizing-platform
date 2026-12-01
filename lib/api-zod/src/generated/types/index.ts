@@ -17,4 +17,5 @@ export * from './memberContext';
 export * from './recordInput';
 export * from './recordPage';
 export * from './site';
+export * from './siteSupportMode';
 export * from './workspace';

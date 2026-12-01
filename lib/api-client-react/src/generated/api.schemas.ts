@@ -9,6 +9,15 @@ export interface HealthStatus {
   status: string;
 }
 
+export type SiteSupportMode = typeof SiteSupportMode[keyof typeof SiteSupportMode];
+
+
+export const SiteSupportMode = {
+  disabled: 'disabled',
+  sandbox: 'sandbox',
+  live: 'live',
+} as const;
+
 export interface IntegrationStatus {
   name: string;
   status: string;
@@ -25,6 +34,9 @@ export interface Site {
   sourceUrl?: string;
   supportPayee?: string;
   supportWording?: string;
+  supportAvailable: boolean;
+  supportMode: SiteSupportMode;
+  supportMessage: string;
   contactEmail?: string;
   policyText?: string;
   timezone: string;

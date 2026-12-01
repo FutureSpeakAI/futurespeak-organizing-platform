@@ -5,6 +5,20 @@ export function isValidZone(tz: string): boolean {
   try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; }
 }
 
+/** Present the stored instant in the event's zone, never the browser's zone.
+ * Include each endpoint's UTC offset so a DST transition is not ambiguous. */
+export function eventSchedule(data: Record<string, unknown>) {
+  const zone = typeof data.timezone === 'string' && isValidZone(data.timezone) ? data.timezone : 'UTC';
+  const start = new Date(String(data.startsAt ?? ''));
+  const end = data.endsAt ? new Date(String(data.endsAt)) : null;
+  const format = (date: Date, options: Intl.DateTimeFormatOptions) => Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('en-US', { timeZone: zone, ...options }).format(date);
+  const date = format(start, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  const time = (d: Date) => format(d, { hour: 'numeric', minute: '2-digit', timeZoneName: 'shortOffset' }).replace(/\bGMT/g, 'UTC').replace(/UTC\+0\b/g, 'UTC');
+  const endDate = end ? format(end, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) : '';
+  const range = `${time(start)}${end ? ` – ${endDate !== date ? `${endDate}, ` : ''}${time(end)}` : ''} (${zone})`;
+  return { zone, date, range, label: `${date}, ${range}`, month: format(start, { month: 'short' }), day: format(start, { day: 'numeric' }), weekday: format(start, { weekday: 'short' }) };
+}
+
 /** Wall-clock parts of instant `ms` in `tz`, as "YYYY-MM-DDTHH:mm". */
 export function utcToZonedInput(iso: string, tz: string): string {
   if (!iso) return '';

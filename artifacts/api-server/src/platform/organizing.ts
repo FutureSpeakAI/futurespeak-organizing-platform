@@ -75,13 +75,14 @@ export async function organizing(who: Actor | null, action: string, id: string, 
       assert(current.status==="published",409,"This event is cancelled or unavailable.");
       assert(new Date(current.data.startsAt)>new Date(),409,"Registration for this event has closed.");
       assert(typeof value.consent==="boolean",400,"Choose whether organizers may contact you.");
-      if(existing && ["going","waitlisted"].includes(existing.status)) return {ok:true,message:`Your RSVP is already ${existing.status}.`,data:{status:existing.status}};
+      const schedule={startsAt:current.data.startsAt,endsAt:current.data.endsAt||null,timezone:current.data.timezone||"UTC"};
+      if(existing && ["going","waitlisted"].includes(existing.status)) return {ok:true,message:`Your RSVP is already ${existing.status}.`,data:{status:existing.status,...schedule}};
       const [{count}]=await query("SELECT count(*)::int AS count FROM commitments WHERE record_id=$1 AND status='going'",[id],client);
       const status=count<(current.data.capacity||100000)?"going":"waitlisted";
       await query("INSERT INTO commitments(id,record_id,user_id,kind,status,consent) VALUES($1,$2,$3,'event',$4,$5) ON CONFLICT(record_id,user_id) DO UPDATE SET status=$4,consent=$5,attendance=false,created_at=now(),updated_at=now()",[uid(),id,who.id,status,value.consent],client);
       await query("INSERT INTO consent_history(id,subject_id,purpose,granted) VALUES($1,$2,$3,$4)",[uid(),who.id,`organizer-contact:${id}`,value.consent],client);
       await audit(who.id,action,id,{status},client);
-      return {ok:true,message:status==="going"?"Your RSVP is saved. Attendance is not yet confirmed. No confirmation email was sent.":"You are on the waitlist. No confirmation email was sent.",data:{status}};
+      return {ok:true,message:status==="going"?"Your RSVP is saved. Attendance is not yet confirmed. No confirmation email was sent.":"You are on the waitlist. No confirmation email was sent.",data:{status,...schedule}};
     }
     assert(current.kind==="task",400,"This is not a volunteer task.");
     if(action!=="release-task")for(const parentId of [current.data.eventId,current.data.initiativeId].filter(Boolean)){

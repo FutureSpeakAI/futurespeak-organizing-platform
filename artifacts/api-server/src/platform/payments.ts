@@ -6,6 +6,21 @@ import { origin,defaults,privateConfig } from "./config";
 import {createHash} from "node:crypto";
 import {processorId,recordSettlement,recordInvoice} from "./payment-ledger";
 
+/** Configuration readiness, not a claim of a verified provider connection. */
+export function supportAvailability(settings: { supportPayee?: string }, environment: Partial<Record<"STRIPE_SECRET_KEY"|"STRIPE_WEBHOOK_SECRET"|"APPROVE_LIVE_PAYMENTS",string>>=process.env) {
+  const key=environment.STRIPE_SECRET_KEY||"";
+  const sandbox=key.startsWith("sk_test_"),live=key.startsWith("sk_live_");
+  const approved=!live||environment.APPROVE_LIVE_PAYMENTS==="true";
+  const available=!!settings.supportPayee?.trim()&&!!environment.STRIPE_WEBHOOK_SECRET&&(sandbox||live)&&approved;
+  return {
+    supportAvailable:available,
+    supportMode:available?(sandbox?"sandbox":"live"):"disabled",
+    supportMessage:!available?"Contributions are not open yet. Checkout is unavailable on this installation.":sandbox
+      ?"Sandbox checkout is configured for testing only. No real contributions are being accepted; the provider connection still needs verification."
+      :"Hosted checkout is configured. Availability is confirmed by the processor when checkout opens; payments are recorded only after verified processor confirmation.",
+  };
+}
+
 export function stripeClient() {
   const key=process.env.STRIPE_SECRET_KEY;
   assert(key,503,"Stripe is not configured. No checkout or charge was created.");

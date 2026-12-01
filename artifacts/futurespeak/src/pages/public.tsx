@@ -1,5 +1,6 @@
 import { useState, useEffect, type FormEvent , useMemo } from 'react';
-import { Link, useLocation, useParams } from 'wouter';
+import { Link, useLocation, useParams, useSearch } from 'wouter';
+import { eventSchedule } from '@/lib/tz';
 import { Receipt, money } from '@/components/finance';
 import { ArrowRight, CalendarDays, MapPin, Globe, Accessibility, Users, MessageSquare, Search as SearchIcon, ExternalLink, Download, Check } from 'lucide-react';
 import {
@@ -167,10 +168,10 @@ export function Home() {
                   <li key={e.id}>
                     <Link href={`/events/${e.id}`} className="group flex gap-4">
                       <span className="shrink-0 w-14 text-center border border-paper/25 rounded py-1.5">
-                        <span className="block meta !text-accent">{fmtDate(str(e.data, 'startsAt'), 'MMM')}</span>
-                        <span className="block font-display text-2xl">{fmtDate(str(e.data, 'startsAt'), 'd')}</span>
+                        <span className="block meta !text-accent">{eventSchedule(e.data).month}</span>
+                        <span className="block font-display text-2xl">{eventSchedule(e.data).day}</span>
                       </span>
-                      <span><span className="font-display text-lg link-u">{e.title}</span><span className="block meta mt-1">{str(e.data, 'venue') || (str(e.data, 'onlineUrl') ? 'Online' : '')}</span></span>
+                      <span><span className="font-display text-lg link-u">{e.title}</span><span className="block meta mt-1">{eventSchedule(e.data).label}</span><span className="block meta mt-1">{str(e.data, 'venue') || (str(e.data, 'onlineUrl') ? 'Online' : '')}</span></span>
                     </Link>
                   </li>
                 ))}
@@ -329,7 +330,8 @@ export function CommunityList() {
       </PageHead>
       {creating && <NewTopic onDone={() => setCreating(false)} />}
       {!me?.authenticated && <div className="mb-8"><SignInPrompt text="Members can start topics and reply." /></div>}
-      <div role="group" aria-label="Topic views" className="flex gap-1 border-b border-border mb-6 overflow-x-auto">
+      <p id="topic-filters-help" className="sr-only">Discussion filters are buttons. Use Tab to move and Enter or Space to choose.</p>
+      <div role="group" aria-label="Discussion filters" aria-describedby="topic-filters-help" className="flex gap-1 border-b border-border mb-6 overflow-x-auto">
         {VIEWS.map(([v, l]) => (
           <button key={v} aria-pressed={view === v} onClick={() => { setView(v); setPage(1); setCat(''); }} data-testid={`tab-${v}`}
             className={`px-4 py-2.5 text-sm -mb-px border-b-2 transition-colors ${view === v ? 'border-primary text-primary font-semibold' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>{l}</button>
@@ -351,7 +353,7 @@ export function CommunityList() {
         <ul className="divide-y divide-border panel">
           {items.map((t) => (
             <li key={t.id}>
-              <Link href={t.kind === 'article' ? `/news/${t.id}` : `/community/${t.id}`} className="grid grid-cols-[1fr_auto] gap-4 p-4 md:p-5 hover:bg-muted/50 transition-colors group" data-testid={`row-topic-${t.id}`}>
+              <Link href={`${recordHref(t)}#discussion`} className="grid grid-cols-[1fr_auto] gap-4 p-4 md:p-5 hover:bg-muted/50 transition-colors group" data-testid={`row-topic-${t.id}`}>
                 <div>
                   <div className="flex flex-wrap gap-2 items-center mb-1">
                     {t.kind === 'article' ? <span className="chip chip-accent">Editorial story</span> : <span className="chip">Member topic</span>}
@@ -563,7 +565,7 @@ export function Initiative() {
         <aside className="space-y-8">
           <div>
             <h2 className="kicker mb-3">Upcoming events</h2>
-            {related.length ? related.map((e) => <Link key={e.id} href={`/events/${e.id}`} className="block py-2 border-b border-border hover:text-primary"><span className="font-display">{e.title}</span><span className="block meta">{fmtDate(str(e.data, 'startsAt'), 'EEE MMM d, h:mm a')}</span></Link>) : <p className="hint">None scheduled.</p>}
+            {related.length ? related.map((e) => <Link key={e.id} href={`/events/${e.id}`} className="block py-2 border-b border-border hover:text-primary"><span className="font-display">{e.title}</span><span className="block meta">{eventSchedule(e.data).label}</span></Link>) : <p className="hint">None scheduled.</p>}
           </div>
           {arr(i.data, 'resources').length > 0 && <div><h2 className="kicker mb-3">Resources</h2><ul className="space-y-2 text-sm">{arr(i.data, 'resources').map((r) => <li key={r}>{/^https?:/.test(r) ? <a href={r} target="_blank" rel="noopener noreferrer" className="underline break-all">{r}</a> : r}</li>)}</ul></div>}
           {arr(i.data, 'relatedArticles').length > 0 && <div><h2 className="kicker mb-3">Background reading</h2>{arr(i.data, 'relatedArticles').map((a) => <Link key={a} href={`/news/${a}`} className="block text-sm underline py-1">Read story</Link>)}</div>}
@@ -595,15 +597,15 @@ export function Events() {
             <li key={e.id}>
               <Link href={`/events/${e.id}`} className="grid grid-cols-[4.5rem_1fr] md:grid-cols-[6rem_1fr_auto] gap-4 md:gap-8 py-6 group items-start" data-testid={`row-event-${e.id}`}>
                 <div className="text-center border-2 border-foreground rounded-sm py-2">
-                  <span className="block kicker">{fmtDate(str(e.data, 'startsAt'), 'MMM')}</span>
-                  <span className="block font-display text-3xl md:text-4xl leading-none mt-1">{fmtDate(str(e.data, 'startsAt'), 'd')}</span>
-                  <span className="block meta mt-1">{fmtDate(str(e.data, 'startsAt'), 'EEE')}</span>
+                  <span className="block kicker">{eventSchedule(e.data).month}</span>
+                  <span className="block font-display text-3xl md:text-4xl leading-none mt-1">{eventSchedule(e.data).day}</span>
+                  <span className="block meta mt-1">{eventSchedule(e.data).weekday}</span>
                 </div>
                 <div>
                   {e.status === 'cancelled' && <span className="chip chip-bad mb-2">Cancelled</span>}
                   <h2 className={`font-display text-2xl font-semibold ${e.status === 'cancelled' ? 'line-through opacity-60' : ''}`}><span className="link-u">{e.title}</span></h2>
                   <p className="meta mt-2 flex flex-wrap gap-x-4 gap-y-1">
-                    <span>{fmtDate(str(e.data, 'startsAt'), 'h:mm a')}{str(e.data, 'endsAt') && ` - ${fmtDate(str(e.data, 'endsAt'), 'h:mm a')}`}</span>
+                    <span>{eventSchedule(e.data).label}</span>
                     {str(e.data, 'venue') && <span>{str(e.data, 'venue')}</span>}
                     {str(e.data, 'onlineUrl') && <span>Online</span>}
                   </p>
@@ -643,7 +645,7 @@ export function EventPage() {
   const cancelled = e.status === 'cancelled';
   const isPast = new Date(str(d, 'startsAt')).getTime() <= Date.now();
   const act = async (a: string, v?: Record<string, unknown>) => {
-    try { const r = await run(a, id, v, 'event'); setMsg({ ok: r.ok, text: r.message }); q.refetch(); } catch (x) { setMsg({ ok: false, text: errMsg(x) }); }
+    try { const r = await run(a, id, v, 'event'); setMsg({ ok: r.ok, text: r.message + (a === 'rsvp' && r.data?.startsAt ? ` ${eventSchedule(r.data).label}` : '') }); q.refetch(); } catch (x) { setMsg({ ok: false, text: errMsg(x) }); }
   };
   return (
     <Page>
@@ -653,7 +655,7 @@ export function EventPage() {
           {cancelled && <div className="mt-3"><Notice tone="bad">This event has been cancelled.</Notice></div>}
           <h1 className="font-display text-4xl md:text-6xl font-semibold mt-3 leading-[1.03]" data-testid="text-event-title">{e.title}</h1>
           <dl className="mt-8 grid sm:grid-cols-2 gap-6 rule pt-6">
-            <div><dt className="kicker flex gap-2 items-center"><CalendarDays className="text-primary shrink-0" size={16} aria-hidden="true" />When</dt><dd className="mt-1 pl-6">{fmtDate(str(d, 'startsAt'), 'EEEE, MMMM d, yyyy')}<br />{fmtDate(str(d, 'startsAt'), 'h:mm a')}{str(d, 'endsAt') && ` - ${fmtDate(str(d, 'endsAt'), 'h:mm a')}`} {str(d, 'timezone') && <span className="meta">({str(d, 'timezone')})</span>}</dd></div>
+            <div><dt className="kicker flex gap-2 items-center"><CalendarDays className="text-primary shrink-0" size={16} aria-hidden="true" />When</dt><dd className="mt-1 pl-6" data-testid="text-event-schedule">{eventSchedule(d).label}</dd></div>
             {!!d.locationRestricted && !str(d, 'venue') && <div><dt className="kicker flex gap-2 items-center"><MapPin className="text-primary shrink-0" size={16} aria-hidden="true" />Where</dt><dd className="mt-1 pl-6">Venue shared privately with confirmed attendees{rsvped && rsvpStatus !== 'going' && rsvpStatus !== 'confirmed' ? '. It will appear here once your RSVP is confirmed.' : '.'}</dd></div>}
             {str(d, 'venue') && <div><dt className="kicker flex gap-2 items-center"><MapPin className="text-primary shrink-0" size={16} aria-hidden="true" />Where</dt><dd className="mt-1 pl-6">{str(d, 'venue')}</dd></div>}
             {str(d, 'onlineUrl') && <div><dt className="kicker flex gap-2 items-center"><Globe className="text-primary shrink-0" size={16} aria-hidden="true" />Online</dt><dd className="mt-1 pl-6">{rsvped ? <a className="underline break-all" href={str(d, 'onlineUrl')} target="_blank" rel="noopener noreferrer">{str(d, 'onlineUrl')}</a> : 'Link shared with attendees'}</dd></div>}
@@ -663,6 +665,7 @@ export function EventPage() {
           <div className="mt-6"><RecordActions record={e} /></div>
         </div>
         <aside className="lg:sticky lg:top-24 self-start panel p-6 space-y-5">
+          <p className="text-sm" data-testid="text-rsvp-schedule">{eventSchedule(d).label}</p>
           <div className="flex gap-6">
             {going !== undefined && <div><span className="font-display text-4xl block" data-testid="text-going">{going}</span><span className="meta">going{cap ? ` of ${cap}` : ''}</span></div>}
             {!!wait && <div><span className="font-display text-4xl block">{wait}</span><span className="meta">waitlisted</span></div>}
@@ -700,15 +703,17 @@ function SearchGroup({ kind, label, q }: { kind: string; label: string; q: strin
   return (
     <section>
       <h2 className="kicker mb-3 flex justify-between"><span>{label}</span><span className="meta">{r.data?.total ?? 0}</span></h2>
-      {items.length === 0 ? <p className="hint">No matches.</p> : <ul className="divide-y divide-border">{items.slice(0, 6).map((x) => <li key={x.id}><Link href={recordHref(x)} className="block py-3 group"><span className="font-display text-lg link-u">{x.title}</span><span className="block meta">{fmtDate(x.createdAt)} · {x.authorName}</span></Link></li>)}</ul>}
+      {items.length === 0 ? <p className="hint">No matches.</p> : <ul className="divide-y divide-border">{items.slice(0, 6).map((x) => <li key={x.id}><Link href={`${recordHref(x)}${kind === 'topic' ? '#discussion' : ''}`} className="block py-3 group"><span className="font-display text-lg link-u">{kind === 'topic' ? 'Discussion: ' : ''}{x.title}</span><span className="block meta">{kind === 'topic' ? `${x.kind === 'article' ? 'Article discussion' : 'Member discussion'} · ` : ''}{fmtDate(x.createdAt)} · {x.authorName}</span></Link></li>)}</ul>}
     </section>
   );
 }
 export function SearchPage() {
   const [, nav] = useLocation();
+  const search = useSearch();
   const initial = qp('q') ?? '';
   const [text, setText] = useState(initial);
   const [term, setTerm] = useState(initial);
+  useEffect(() => { const q = new URLSearchParams(search).get('q') ?? ''; setText(q); setTerm(q); }, [search]);
   return (
     <Page>
       <PageHead kicker="Search" title="Find the thread" />
@@ -764,39 +769,44 @@ export function Support() {
   const { data: site } = useSite();
   const { data: me } = useMe();
   const { run, pending } = useAct();
-  const [amt, setAmt] = useState(1500);
-  const [custom, setCustom] = useState('');
-  const [recurring, setRecurring] = useState(true);
+  const restoredAmount = Number(qp('amount'));
+  const [amt, setAmt] = useState(Number.isInteger(restoredAmount) && restoredAmount >= 100 && restoredAmount <= 1000000 ? restoredAmount : 1500);
+  const [custom, setCustom] = useState(Number.isInteger(restoredAmount) && restoredAmount >= 100 && restoredAmount <= 1000000 && !AMOUNTS.includes(restoredAmount) ? (restoredAmount / 100).toFixed(2) : '');
+  const [recurring, setRecurring] = useState(qp('frequency') !== 'once');
+  const [authRequired, setAuthRequired] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [sp, setSp] = useState({ name: '', email: '', message: '' });
   const [spMsg, setSpMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const cents = custom ? Math.round(parseFloat(custom) * 100) : amt;
   const requestId=useMemo(()=>crypto.randomUUID(),[cents,recurring]);
   const ret = qp('checkout');
+  const ready = !!site?.supportAvailable;
+  const continuation = `/support?amount=${cents}&frequency=${recurring ? 'monthly' : 'once'}&resume=1`;
   useEffect(() => {
     if (ret === 'returned') setMsg({ ok: true, text: 'You are back from checkout. Payment is pending verification with the processor; it is listed below only once the processor confirms it.' });
     else if (ret === 'cancelled' || ret === 'canceled' || ret === 'cancel') setMsg({ ok: false, text: 'Checkout was cancelled before completion. Any payment state is decided by the processor; check below or your processor receipt.' });
   }, [ret]);
   return (
     <Page>
-      <PageHead kicker="Support" title="Independent because readers pay for it." lede={`${site?.name || FALLBACK_NAME} is self-hosted and funded by its readers and clearly labelled sponsors. No paywall on reporting.`} />
+      <PageHead kicker="Support" title="Help keep this community independent." lede="Support open reading, thoughtful discussion, and community organizing. Contributions are optional and do not buy influence." />
       <div className="grid lg:grid-cols-[1.2fr_1fr] gap-12">
         <section className="panel p-6 md:p-8" aria-labelledby="give-h">
           <h2 id="give-h" className="font-display text-3xl mb-3">{site?.supportWording||"Support this community"}</h2>
           <p className="text-sm mb-5">{site?.supportPayee?`Legal payee: ${site.supportPayee}`:"The legal payee has not been configured. Support payments are unavailable."} No tax-deductibility claim is made.</p>
+          <div className="mb-5" data-testid="text-support-readiness"><Notice tone={ready ? 'info' : 'warn'}>{site?.supportMessage || 'Checking whether contributions are available. Checkout is not open until availability is known.'}</Notice></div>
           <div className="flex gap-1 mb-5" role="group" aria-label="Frequency">
             <button className={`btn btn-sm ${recurring ? 'btn-ink' : 'btn-outline'}`} aria-pressed={recurring} onClick={() => setRecurring(true)}>Monthly</button>
             <button className={`btn btn-sm ${!recurring ? 'btn-ink' : 'btn-outline'}`} aria-pressed={!recurring} onClick={() => setRecurring(false)}>One time</button>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="radiogroup" aria-label="Amount">
-            {AMOUNTS.map((a) => <button key={a} role="radio" aria-checked={!custom && amt === a} onClick={() => { setAmt(a); setCustom(''); }} className={`btn h-14 font-display text-xl ${!custom && amt === a ? 'btn-primary' : 'btn-outline'}`}>${a / 100}</button>)}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="group" aria-label="Suggested amount">
+            {AMOUNTS.map((a) => <button key={a} aria-pressed={!custom && amt === a} onClick={() => { setAmt(a); setCustom(''); }} className={`btn h-14 font-display text-xl ${!custom && amt === a ? 'btn-primary' : 'btn-outline'}`}>${a / 100}</button>)}
           </div>
           <div className="field mt-4"><label className="label" htmlFor="amt">Other amount (USD)</label><input id="amt" inputMode="decimal" className="input" value={custom} onChange={(e) => setCustom(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="e.g. 22.50" /></div>
-          <button className="btn btn-ink w-full mt-6 h-12" disabled={pending || !(cents >= 100)||!site?.supportPayee} data-testid="button-checkout" onClick={async () => {
+          {ready && (!me?.authenticated || authRequired) && cents >= 100 && cents <= 1000000 ? <Link className="btn btn-ink w-full mt-6 min-h-12 text-center" data-testid="link-checkout-signin" href={`/account/login?returnTo=${encodeURIComponent(continuation)}`}>Sign in to continue with ${(cents / 100 || 0).toFixed(2)}{recurring ? ' / month' : ' one time'}</Link> : <button className="btn btn-ink w-full mt-6 min-h-12" disabled={!ready || pending || !(cents >= 100 && cents <= 1000000)} data-testid="button-checkout" onClick={async () => {
             setMsg(null);
             try { const r = await run('checkout', undefined, { amount: cents, recurring,requestId }); if (r.url) window.location.href = r.url; else setMsg({ ok: false, text: r.message || 'Payments are not configured on this installation yet.' }); }
-            catch (x) { setMsg({ ok: false, text: errMsg(x) }); }
-          }}>{pending ? 'Preparing...' : `Continue with $${(cents / 100 || 0).toFixed(2)}${recurring ? ' / month' : ''}`}</button>
+            catch (x) { if (errStatus(x) === 401) setAuthRequired(true); setMsg({ ok: false, text: errMsg(x) }); }
+          }}>{!ready ? 'Contributions are not open yet' : pending ? 'Preparing...' : `${qp('resume') === '1' ? 'Resume checkout' : 'Continue'} with $${(cents / 100 || 0).toFixed(2)}${recurring ? ' / month' : ''}`}</button>}
           {msg && <div className="mt-3"><Notice tone={msg.ok ? 'ok' : 'warn'}>{msg.text}</Notice></div>}
           <p className="hint mt-4">Payment is handled by the configured processor. We never see your card number. Contributions earn no points or badges.</p>
           {me?.authenticated && <MyPayments />}

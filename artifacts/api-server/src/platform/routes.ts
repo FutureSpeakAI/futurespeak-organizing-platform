@@ -5,11 +5,13 @@ import { query, assert } from "./database";
 import { defaults, privateConfig, origin, integrations, providerNames,ownerSetupEnabled } from "./config";
 import { readable, record, serialize, saveRecord, manager, moderator, editor, scoped, kinds,visibilitySql } from "./content";
 import { perform } from "./actions";
+import { supportAvailability } from "./payments";
 
 export const platformRouter: IRouter=Router();
 export async function site() {
   const [row]=await query("SELECT data,owner_activated FROM installation WHERE id=1");
-  return {...defaults,...privateConfig(),...row.data,canonicalUrl:row.data.canonicalUrl||privateConfig().canonicalUrl||origin,
+  const settings={...defaults,...privateConfig(),...row.data};
+  return {...settings,...supportAvailability(settings),canonicalUrl:row.data.canonicalUrl||privateConfig().canonicalUrl||origin,
     providers:providerNames(),integrations:integrations(),setupRequired:!row.owner_activated,setupEnabled:ownerSetupEnabled()};
 }
 platformRouter.get("/site",async(_req,res)=>{res.json(GetSiteResponse.parse(await site()));});
