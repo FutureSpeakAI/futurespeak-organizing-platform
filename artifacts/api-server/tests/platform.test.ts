@@ -727,6 +727,23 @@ test("51 session-level MFA gates direct private reads, simultaneous sessions, de
     const me=(await request("/session","GET",undefined,client)).body;
     assert.equal(me.twoFactorEnabled,true);assert.equal(me.mfaVerified,false);await denied(client);
   }
+  // A password plus an old cookie must not reveal or replace the existing
+  // second factor and thereby escape the session-proof requirement.
+  for(const stale of [olderMember,simultaneous])for(const path of ["get-totp-uri","generate-backup-codes","disable","enable"]){
+    const management=await request(`/auth/two-factor/${path}`,"POST",{password:staff.password},stale);
+    assert.equal(management.res.status,403,`Unverified session must not use two-factor/${path}.`);
+  }
+  for(const path of ["get-totp-uri/","%67et-totp-uri","/get-totp-uri"]){
+    let alternate=await request(`/auth/two-factor/${path}`,"POST",{password:staff.password},olderMember);
+    // A reverse proxy may canonicalize slash variants before the app sees them.
+    // Follow only same-origin, method-preserving redirects, then require denial.
+    for(let n=0;n<2&&[307,308].includes(alternate.res.status);n++){
+      const destination=new URL(alternate.res.headers.get("location")!,base);
+      assert.equal(destination.origin,new URL(base).origin);assert.ok(destination.pathname.startsWith("/api/"));
+      alternate=await request(destination.pathname.slice(4)+destination.search,"POST",{password:staff.password},olderMember);
+    }
+    assert.equal(alternate.res.status,403,"Path spelling must not bypass the MFA-management proof gate.");
+  }
   assert.equal((await request(`/records/article/${draft.id}`,"GET",undefined,staff)).res.status,200);
   await verify(simultaneous,secret);
   assert.equal((await request("/action","POST",{action:"payments"},simultaneous)).res.status,200);

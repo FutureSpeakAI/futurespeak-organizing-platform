@@ -58,8 +58,15 @@ app.use(async(req,res,next)=>{
 });
 app.use("/api/auth", async(req,res,next)=>{
   try{
-  if(req.path==="/request-password-reset"&&!process.env.SMTP_URL){res.status(503).json({message:"Account recovery email is not configured. Contact the installation operator; no reset message was sent."});return;}
-  if(["/link-social","/unlink-account"].includes(req.path)){
+  let nativePath:string;
+  try{nativePath=decodeURIComponent(req.path).replace(/\/+/g,"/").replace(/\/+$/,"").toLowerCase();}
+  catch{res.status(400).json({message:"Invalid authentication path."});return;}
+  if(nativePath==="/request-password-reset"&&!process.env.SMTP_URL){res.status(503).json({message:"Account recovery email is not configured. Contact the installation operator; no reset message was sent."});return;}
+  if(["/two-factor/enable","/two-factor/disable","/two-factor/get-totp-uri","/two-factor/generate-backup-codes"].includes(nativePath)){
+    const who=await actor(req);requireActor(who);assert(who.status==="active",403,"This account is restricted.");
+    if(who.twoFactorEnabled)assert(who.mfaVerified,403,"Verify an authenticator or recovery code in this session before changing MFA or viewing recovery material.");
+  }
+  if(["/link-social","/unlink-account"].includes(nativePath)){
     const who=await actor(req);requireActor(who);assert(who.status==="active",403,"This account is restricted.");
     const staff=["owner","administrator","editor","moderator","organizer"];
     if(who.roles.some(role=>staff.includes(role)))privileged(who,...staff);
