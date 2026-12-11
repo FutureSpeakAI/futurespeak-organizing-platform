@@ -1,5 +1,10 @@
 # FutureSpeak.AI
 
+> [!IMPORTANT]
+> **This is the legacy organizing-platform repository.** The actively developed, independently verified public distribution is the [FutureSpeak Civic Engagement Platform](https://github.com/FutureSpeakAI/futurespeak-civic-engagement-platform). Start new installations with the [current quickstart](https://github.com/FutureSpeakAI/futurespeak-civic-engagement-platform/blob/7f66d098c97402148e1ed2330c9f380419e4c8cc/docs/QUICKSTART.md) and [hosting guide](https://github.com/FutureSpeakAI/futurespeak-civic-engagement-platform/blob/7f66d098c97402148e1ed2330c9f380419e4c8cc/docs/HOSTING-MATRIX.md). The current verified source includes neutral installation identity, guarded first-run configuration, independent storage and explicit release limitations.
+>
+> Existing operators should review the [upgrade and recovery guidance](https://github.com/FutureSpeakAI/futurespeak-civic-engagement-platform/blob/7f66d098c97402148e1ed2330c9f380419e4c8cc/docs/OPERATIONS.md) and [release status](https://github.com/FutureSpeakAI/futurespeak-civic-engagement-platform/blob/7f66d098c97402148e1ed2330c9f380419e4c8cc/docs/RELEASE-STATUS.md) before migrating. Do not replace an installed database, credentials or private storage with another installation’s files. This repository and its original license/history are retained for reference; the historical instructions below describe the older implementation.
+
 A self-hosted publication, discussion community, and organizing platform. Read, discuss, organize. Each organization runs its own installation and PostgreSQL database; no FutureSpeak.AI account, license server, hosted identity subscription, centralized member database, or mandatory telemetry is required.
 
 Original application code is **AGPL-3.0-only**. Commercial hosting is permitted under the license. Read LICENSE and NOTICE.md. The license does not prohibit any political or ideological group. Infrastructure and optional providers can charge fees.
